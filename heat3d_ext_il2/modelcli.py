@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, catalog, mgm, models
+from . import __version__, arms, catalog, mgm, models
 from .install import find_installs
 from .modelpack import Pack, write_catalog
 
@@ -124,6 +124,29 @@ def cmd_catalog(args) -> int:
     if gb is None:
         print("IL-2 Sturmovik: Great Battles not found: pass --game <folder> or set HEAT3D_IL2_GAME", file=sys.stderr)
         return 2
+    items = build_items(gb)
+    if args.list:
+        for it in items:
+            where = f"{it['folder']}/{it['unit']}" if it["kind"] == "vehicle" else f"{it['kind']}/{it['file']}"
+            print(f"{where}\t{it['key']}\t{it['name']}\t{it['class']}\t{it['nation']}\t"
+                  f"{', '.join(it.get('aliases', []))}")
+        return 0
+    lv = levels_folder(args.levels)
+    path = Path(args.out) if args.out else (lv / GAME / "catalog.json" if lv else None)
+    if path is None:
+        print("no output: pass -o <catalog.json> or --levels <levels folder>, or set HEAT3D_LEVELS", file=sys.stderr)
+        return 2
+    write_catalog(path, GAME, game_build(gb), SOURCE, items)
+    kinds: dict[str, int] = {}
+    for it in items:
+        kinds[it["kind"]] = kinds.get(it["kind"], 0) + 1
+    print(f"{len(items)} items {kinds} -> {path}", file=sys.stderr)
+    return 0
+
+
+def build_items(gb: Path) -> list[dict]:
+    """The catalogue's items: every unit with a model (kind `vehicle`: planes, vehicles, guns, ships, trains), and the
+    guns (`weapon`), ammunition (`ammo`) and flares / smoke (`gadget`) of the install's object files."""
     units = models.scan(gb)
     names = models.object_names(gb)
     items = []
@@ -138,19 +161,8 @@ def cmd_catalog(args) -> int:
                       "aliases": e["aliases"], "class": e["class"], "nation": e["nation"], "domain": e["domain"],
                       "type": e["type"], "folder": u.folder, "unit": u.unit,
                       "model": f"model-packs/{GAME}/{catalog.safe_id(u.unit)}.glb"})
-    if args.list:
-        for it in items:
-            print(f"{it['folder']}/{it['unit']}\t{it['key']}\t{it['name']}\t{it['class']}\t{it['nation']}\t"
-                  f"{', '.join(it['aliases'])}")
-        return 0
-    lv = levels_folder(args.levels)
-    path = Path(args.out) if args.out else (lv / GAME / "catalog.json" if lv else None)
-    if path is None:
-        print("no output: pass -o <catalog.json> or --levels <levels folder>, or set HEAT3D_LEVELS", file=sys.stderr)
-        return 2
-    write_catalog(path, GAME, game_build(gb), SOURCE, items)
-    print(f"{len(items)} units -> {path}", file=sys.stderr)
-    return 0
+    # The guns, ammunition (bullets, shells, bombs, rockets) and flares / smoke of the install's object files.
+    return items + arms.read(gb)
 
 
 def check(args) -> dict:

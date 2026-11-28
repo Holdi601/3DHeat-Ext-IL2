@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0
+
+- New maps are counted right: the seasons of one map (`landscape_karelia_su`, `_wi`, `_au` ...) share one
+  heightmap and are now one map, not one each (36 map folders are 14 maps on a full install); the level lists
+  its seasons (`seasons` in its `.json`).
+- The game's build is shown (Steam's build number; the game keeps no version file of its own).
+- `catalog`: also the guns and cannons (`weapon`), the ammunition (`ammo`: bullets, shells, bombs, rockets,
+  containers, torpedoes) and the flares and smoke (`gadget`) of your install, read from its object files and
+  named as the game's own logs name them, with calibre and mass.
+- The window and `status` know the catalogue and the model pack as content of their own and list the units,
+  guns and ammunition an update brings (when the 3DHeat extractor kit with new-content detection is in).
+
 ## 0.5.0
 
 - What's new: the tanks you drive in Tank Crew are in the model pack at their true size, with a turret that turns

@@ -149,7 +149,8 @@ analysis.
 `catalog` writes `<levels>\il2\catalog.json`: each unit's real vehicle name
 (`Bf 109 G-6`, `Il-2 mod.1943`) and the names other games give it, so other
 games' units of the same vehicle can be drawn with these models and the other
-way round. Both stay on your machine. Details: [Unit models](https://holdi601.github.io/3DHeat-Ext-IL2/models.html).
+way round; and the guns, the ammunition (bullets, shells, bombs, rockets) and
+the flares and smoke, by the names the game's own logs use. Both stay on your machine. Details: [Unit models](https://holdi601.github.io/3DHeat-Ext-IL2/models.html).
 
 ## What comes out
 
