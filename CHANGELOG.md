@@ -17,6 +17,14 @@
   named as the game's own logs name them, with calibre and mass.
 - The window and `status` know the catalogue and the model pack as content of their own and list the units,
   guns and ammunition an update brings (when the 3DHeat extractor kit with new-content detection is in).
+- The shared app (3DHeat extractor kit) with new-content detection: `status --json` reports the content
+  entries (catalogue, models) and the install's new items beside the maps, `extract --content` /
+  `extract content:<id>`, and `check-new [--json] [--auto-extract]`, the unattended check that skips the
+  game while it runs or updates and extracts only what is new (never replaces files).
+- Maps extracted before the extract record (`.heat3d-extract.json`) existed are no longer all called
+  outdated: when every output is newer than the game files it was made from it counts as current
+  (`"untracked": true` in `status --json`, not recorded), otherwise outdated. A game file rewritten
+  within the same second as its record is compared by its content.
 
 ## 0.5.0
 
