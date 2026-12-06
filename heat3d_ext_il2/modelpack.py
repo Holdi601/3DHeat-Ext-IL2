@@ -33,8 +33,13 @@ import numpy as np
 PACK_FORMAT = "3dheat-model-pack"
 CATALOG_FORMAT = "3dheat-catalog"
 PARTS = ("hull", "aerial", "gear", "turret", "gun", "rotor")
-#: Triangles per level of detail (full, coarse, far), by domain.
-BUDGET = {"ground": (14000, 2600, 700), "air": (16000, 3000, 800), "sea": (30000, 6000, 1500)}
+#: Triangles of a level the game does not have, made by simplifying the level before it (coarse, far), by domain.
+#: The full level is always the game's finest whole; see `models.pick_lods`.
+BUDGET = {"ground": (None, 12000, 1500), "air": (None, 12000, 1500), "sea": (None, 30000, 4000)}
+#: The viewer packs a part's positions in 16 bits and its indices in u16: a part holds at most this many vertices. A
+#: static part over it (`hull`, `aerial`, `gear`) is split in pieces `hull`, `hull.2`, ... that the viewer draws alike;
+#: a jointed one (turret, gun, rotor) is simplified just enough.
+VERT_CAP = 65000
 
 
 def norm_key(s: str) -> str:
@@ -178,9 +183,93 @@ class _Bin:
         return {"primitives": [{"attributes": {"POSITION": pa}, "indices": len(self.accessors) - 1, "mode": 4}]}
 
 
+def fit_parts(pieces: dict) -> tuple[dict, bool]:
+    """Part -> list of (verts, faces) pieces (one per model node) as part -> merged (verts, faces), each part welded
+    and under `VERT_CAP` vertices: a static part over it split in pieces (`hull`, `hull.2`, ...; `gear.2` keeps the
+    gear's extras), a jointed one simplified just enough. Returns the parts and whether anything was simplified."""
+    out: dict = {}
+    cut = False
+    for name, ps in pieces.items():
+        ps = [weld(v, f) for v, f in ps]
+        ps = [(v, f) for v, f in ps if len(f)]
+        if not ps:
+            continue
+        whole = weld(*_merge(ps))
+        if len(whole[0]) <= VERT_CAP:
+            out[name] = whole
+            continue
+        base = name.split(".")[0]
+        if base in ("hull", "aerial", "gear"):
+            for k, g in enumerate(_groups(ps, VERT_CAP)):
+                nm = name if k == 0 else (f"{base}.{k + 1}" if "." not in name else f"{name}_{k + 1}")
+                while k and (nm in pieces or nm in out):
+                    nm = f"{nm}_{k + 1}"
+                out[nm] = _merge(g)
+            continue
+        v, f = whole
+        for _ in range(6):
+            if len(v) <= VERT_CAP:
+                break
+            v2, f2 = simplify({name: (v, f)}, int(len(f) * VERT_CAP / len(v) * 0.9))[name]
+            cut = True
+            if len(v2) >= len(v):
+                break
+            v, f = v2, f2
+        step = float(np.linalg.norm(v.max(0) - v.min(0))) / 4096 if len(v) else 1.0
+        while len(v) > VERT_CAP:
+            v, f = weld(v, f, step)  # last resort: corners snapped to a grid, finer first
+            step *= 2
+            cut = True
+        out[name] = (v, f)
+    return out, cut
+
+
+def _merge(items: list) -> tuple[np.ndarray, np.ndarray]:
+    vs, fs, at = [], [], 0
+    for v, f in items:
+        vs.append(np.asarray(v, np.float32))
+        fs.append(np.asarray(f, np.int64).reshape(-1, 3) + at)
+        at += len(v)
+    if not vs:
+        return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.int64)
+    return np.concatenate(vs), np.concatenate(fs)
+
+
+def _groups(pieces: list, cap: int) -> list:
+    """Pieces (verts, faces) in groups of at most `cap` vertices each; a piece over it is cut by its faces."""
+    out, cur, n = [], [], 0
+    for v, f in pieces:
+        if len(v) > cap:
+            # cut across its longest side, so each piece uses few vertices beyond its own faces'
+            c = v[f].mean(1)
+            f = f[np.argsort(c[:, int(np.argmax(np.ptp(v, 0)))], kind="stable")]
+            k = 0
+            while k < len(f):
+                # as many faces as keep the vertices they use under the cap
+                j = min(len(f), k + int(cap * 1.8))
+                used = np.unique(f[k:j])
+                while len(used) > cap and j - k > 1:
+                    j = k + max(1, int((j - k) * 0.85))
+                    used = np.unique(f[k:j])
+                out.append([(v[used], np.searchsorted(used, f[k:j]).astype(np.int64).reshape(-1, 3))])
+                k = j
+            continue
+        if n + len(v) > cap and cur:
+            out.append(cur)
+            cur, n = [], 0
+        cur.append((v, f))
+        n += len(v)
+    if cur:
+        out.append(cur)
+    return out
+
+
 def part_extras(part: str, pivots: dict, joints: dict) -> dict | None:
     if part in joints:
         return joints[part]
+    if part.startswith("gear.") and "gear" in pivots:
+        # a piece of a split landing gear folds with the rest of it
+        return {"retract": True, "pivot": pivots["gear"]}
     if part == "turret" and "turret" in pivots:
         return {"joint": "yaw", "pivot": pivots["turret"]}
     if part == "gun" and "gun" in pivots:

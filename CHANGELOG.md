@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0
+
+- `models`: every unit in the game's full detail. The finest level is the model the game draws up close
+  (`<unit>.mgm`), whole: no more simplifying to about 16,000 triangles (a Bf 109 G-6 now has about 28,000,
+  an He 111 H-6 61,000, the Pz.Kpfw.IV Ausf.G you drive 82,000). The coarse and far levels are the game's own
+  next levels (`10_`, then the first one with at least 600 triangles); only a level the game does not have is
+  simplified. A part over 65,000 vertices is split in pieces (`hull`, `hull.2`, ...; `gear.2` folds with the
+  gear) for the viewer.
+- Faces are wound the right way round: the viewer lit the old models' outsides as if they faced away.
+- Panels the game draws on both sides (an outer skin and its inside copy on the same corners) keep only the
+  side that faces out, found by looking out from each side.
+- An aircraft's gunner stations (the He 111's dorsal and ventral positions) are on the model, at the place
+  and turned the way its script attaches them; a station written commented out in the script is left off.
+- A tank you drive: its tracks (bent along their bones by the game) are taken rigid from its next level of
+  detail, so the full model has them; pieces named `_d001` (copies of intact `_d0` pieces, like the left-hand
+  stowage) are kept, and so are the aircraft's navigation lights.
+- A full pack is about 0.3 GB (was about 0.1 GB) and takes about half an hour.
+
 ## 0.6.0
 
 - New maps are counted right: the seasons of one map (`landscape_karelia_su`, `_wi`, `_au` ...) share one

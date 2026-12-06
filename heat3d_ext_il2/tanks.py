@@ -135,9 +135,15 @@ def _joints(text: str) -> list:
     return out
 
 
+def uncomment(text: str) -> str:
+    """A script without its `//` comments (an attachment the game leaves out is written commented out)."""
+    return "\n".join(line.split("//", 1)[0] for line in text.splitlines())
+
+
 def parse_vehicle(unit: str, text: str, read) -> Vehicle | None:
-    """A drivable vehicle's script; `read(path)` gives another script's text (or None). None for a script without
-    an outside model."""
+    """A drivable vehicle's or a multi-crew aircraft's script; `read(path)` gives another script's text (or None).
+    None for a script without an outside model."""
+    text = uncomment(text)
     vis = {int(i): _path(p) for i, p in _VISUAL.findall(text)}
     if 0 not in vis:
         return None
@@ -156,6 +162,7 @@ def parse_vehicle(unit: str, text: str, read) -> Vehicle | None:
         st = Station(int(m.group(1)), script, np.array(pos, np.float64), rot)
         t = read(script)
         if t:
+            t = uncomment(t)
             v = {int(i): _path(p) for i, p in _VISUAL.findall(t)}
             st.visual = v.get(0)
             h = _HITBODY.search(t)

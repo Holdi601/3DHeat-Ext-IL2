@@ -4,13 +4,18 @@ Battles install as a local 3DHeat model pack (`modelpack.py` for the format).
 
 Per unit folder `graphics/<planes|vehicles|artillery|ships|trains>/<unit>/` in the `.gtp` archives:
 
-- `<unit>.txt` names the LOD files (`lod="..._10_<unit>.mgm",400`) and the default animation arguments
-  (`DefArg=<arg>,<value>`, `-1` for all), the pose the game shows the model in;
-- `<unit>.mgm` is the full model (with its damage states), `10_`/`20_`/`30_` the game's own levels of detail and
-  `80_`/`90_` its far forms.
+- `<unit>.txt` names the LOD files (`lod="..._10_<unit>.mgm",400`: drawn below 400 pixels on screen) and the default
+  animation arguments (`DefArg=<arg>,<value>`, `-1` for all), the pose the game shows the model in;
+- `<unit>.mgm` is the full model the game draws up close (with its damage states), `10_`/`20_`/`30_` the game's own
+  levels of detail and `80_`/`90_` its far forms.
 
-The pack's three levels are the full model (or `10_`), `20_` and `30_` (or the far form), each posed at the default
-arguments and simplified to the viewer's budget. Parts come from the model's own node names: propellers (a node an
+The pack's three levels are the game's own (`pick_lods`): the full model whole (never simplified), the first listed
+level, and the first level after it with at least 600 triangles; only a level the game does not have is simplified
+from the one before it. Each is posed at the default arguments; a part over the viewer's 65,000 vertices is split
+(`hull`, `hull.2`, ...). Faces are wound the other way round from the file (the game's front faces are clockwise),
+so the viewer lights their outsides. An aircraft's gunner stations (its script attaches a turret whose outside
+model is in the unit folder, `<unit>-c2-low.mgm`) are put on it at their place. Parts come from the model's own node
+names: propellers (a node an
 animation spins a whole turn, with what hangs under it), landing gear (`gear`/`wheel`/`strut` nodes an animation
 moves; fixed gear stays on the hull), a ground unit's turret (yaw) and gun (pitch), and the hit regions (`dm`): each
 undamaged piece of the full model (`<piece>_D0...`), kept apart. Muzzle flashes, smoke, lights, glows, decals,
@@ -20,6 +25,9 @@ damaged states and pieces the default pose hides are left out; a ground unit's r
 A tank the player drives (folder `_<tank>`, Tank Crew) is put together from its hull and its crew stations as its
 script attaches them (`tanks.py`): the turret and gun as joints, posed with the gun level, the hatches shut and the
 machine guns forward, and the armour plates and modules of its hit bodies, with their thickness, as `dm` pieces.
+
+Skinned pieces (a drivable tank's tracks, its whip aerial) are bent by the game along their bones every frame; their
+stored pose is a straight strip, so they are taken rigid from the game's next level of detail instead.
 """
 
 from __future__ import annotations
@@ -33,17 +41,21 @@ import numpy as np
 
 from . import mgm, tanks
 from .gtp import Entry, read_table
-from .modelpack import Pack, simplify, weld
+from .faces import drop_inner_twins
+from .modelpack import BUDGET, Pack, fit_parts, simplify, tris, weld
 
 #: graphics/<folder> -> domain.
 FOLDERS = {"planes": "air", "vehicles": "ground", "artillery": "ground", "trains": "ground", "ships": "sea"}
 
 #: Pieces left out: muzzle flashes and smoke, lights and their glows, markings, propeller blur, the inner
-#: structure shown when a skin piece is shot away (`_wn`, `_nerv`, `stenka`, `_cap`), the cockpit.
-_SKIP = re.compile(r"flash|smoke|torec|halo|bano|_light|light_|lamp|glow|decal|fire|trail|shadow|blur|"
+#: structure shown when a skin piece is shot away (`_wn`, `_nerv`, `stenka`, `_cap`), the cockpit. (An aircraft's
+#: navigation lights, `bano`, are housings and glass on its wing tips and tail: kept.)
+_SKIP = re.compile(r"flash|smoke|torec|halo|_light|light_|lamp|glow|decal|fire|trail|shadow|blur|"
                    r"_wn(_|$|\d)|_nerv|stenka|_cap$|^cf_|cockpit|collision|_rot_d|trash", re.I)
-#: Damaged and destroyed states: `_D1`.. (a piece shot through), `_D` / `_D_..` / `_d003` (the wreck the game swaps in).
-_DAMAGED = re.compile(r"_d[1-9](_|\s*$)|_d_|_d\s*$|_d\d{2,}", re.I)
+#: Damaged and destroyed states: `_D1`.. (a piece shot through), `_D` / `_D_..` / `_d1..` / `_D002` (the wreck the game
+#: swaps in). A lower-case `_d001`, `_d002` is a copy of an intact `_d0` piece (the left-hand stowage beside the
+#: right-hand `_d0` one) and stays.
+_DAMAGED = re.compile(r"(?i:_d[1-9](_|\s*$)|_d_|_d\s*$|_d[1-9]\d+)|_D0\d+")
 _GEAR = re.compile(r"gear|wheel|strut|shassi|chassis|oleo|tailwheel|ski(_|\d|$)|truck", re.I)
 _TURRET = re.compile(r"turret|tower|bashn|(^|\d_)head", re.I)
 _GUN = re.compile(r"gun|barrel|cannon|mantlet|stvol|pushk|(^|\d_)mask", re.I)
@@ -212,6 +224,16 @@ class Posed:
     joints: dict
     pieces: dict  # dm piece -> (verts, faces, part)
     gear_moves: bool = False
+    #: kinds of the skinned pieces left out (`track`, `aerial`, `other`): bent along their bones by the game
+    skinned: set = field(default_factory=set)
+
+
+def _skin_kind(line: list) -> str:
+    if any(_TRACK.search(x.name) for x in line):
+        return "track"
+    if any(_AERIAL.search(x.name) for x in line):
+        return "aerial"
+    return "other"
 
 
 def _subtree_has(n: mgm.Node, pat: re.Pattern) -> bool:
@@ -307,9 +329,12 @@ def _spins(keys: list) -> bool:
     return 2 * np.arccos(dots).sum() >= 1.8 * np.pi
 
 
-def pose_parts(model: mgm.Model, args: dict, domain: str, with_pieces: bool = False, assign=None) -> Posed:
-    """The model at its default pose (an aircraft's gear down), split into the viewer's parts. `assign(line)` (the
-    node and its parents) names the part of a drivable vehicle's piece instead of the node names' guess."""
+def pose_parts(model: mgm.Model, args: dict, domain: str, with_pieces: bool = False, assign=None,
+               only=None) -> Posed:
+    """The model at its default pose (an aircraft's gear down), split into the viewer's parts, one (verts, faces) per
+    node, faces wound for the viewer (outside counter-clockwise). `assign(line)` (the node and its parents) names the
+    part of a drivable vehicle's piece instead of the node names' guess; `only(line)` keeps only the nodes it
+    accepts."""
     legs: set = set()
     if domain == "air":
         down, legs = gear_down(model, args)
@@ -333,6 +358,7 @@ def pose_parts(model: mgm.Model, args: dict, domain: str, with_pieces: bool = Fa
     gear_moves = False
     origin: dict = {}
     labels = _region_labels(model) if with_pieces else {}
+    skinned: set = set()
     for n in model.nodes:
         if n.helper or n.chunk is None or not n.ni:
             continue
@@ -341,15 +367,22 @@ def pose_parts(model: mgm.Model, args: dict, domain: str, with_pieces: bool = Fa
             continue
         if any(_SKIP.search(x.name) or _DAMAGED.search(x.name) for x in line):
             continue
-        if assign is not None and (n.chunk.bones or any(_SKIP_GROUND.search(x.name) for x in line)):
-            # a drivable vehicle's skinned pieces (tracks, a whip aerial) are drawn by the game from their bones'
-            # pose, not read here
+        if assign is not None and any(_SKIP_GROUND.search(x.name) for x in line):
+            continue
+        if only is not None and not only(line):
+            continue
+        if n.chunk.bones:
+            # a skinned piece (tracks, a whip aerial) is bent by the game along its bones each frame; as stored it is
+            # a straight strip: left out here, its kind noted (the caller takes it from the next level of detail)
+            skinned.add(_skin_kind(line))
             continue
         mesh = mgm.node_mesh(model, n, cache)
         if mesh is None:
             continue
         v, f = mesh
         v = (np.c_[v, np.ones(len(v))] @ world[id(n)])[:, :3]
+        # the game's front faces are clockwise; the viewer lights a face by its counter-clockwise normal
+        f = f[:, ::-1]
         part = "hull"
         rot = next((rotor_of[id(x)] for x in line if id(x) in rotor_of), None)
         if rot:
@@ -363,7 +396,8 @@ def pose_parts(model: mgm.Model, args: dict, domain: str, with_pieces: bool = Fa
             part = assign(line)
             if part is None:
                 continue
-            if part == "hull" and any(_GEAR.search(x.name) or _TRACK.search(x.name) for x in line):
+            if part == "hull" and domain == "ground" and any(_GEAR.search(x.name) or _TRACK.search(x.name)
+                                                             for x in line):
                 part = "gear"
         elif domain != "air":
             tur = [x for x in line if _TURRET.search(x.name)]
@@ -417,7 +451,7 @@ def pose_parts(model: mgm.Model, args: dict, domain: str, with_pieces: bool = Fa
     if "gun" in parts and "turret" not in parts:
         parts["hull"] = parts.get("hull", []) + parts.pop("gun")
         pivots.pop("gun", None)
-    return Posed(parts, pivots, joints, {k: (merge_list(v), p) for k, (v, p) in pieces.items()}, gear_moves)
+    return Posed(parts, pivots, joints, {k: (merge_list(v), p) for k, (v, p) in pieces.items()}, gear_moves, skinned)
 
 
 def merge_list(items: list) -> tuple[np.ndarray, np.ndarray]:
@@ -431,18 +465,31 @@ def merge_list(items: list) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate(vs), np.concatenate(fs)
 
 
-def lod_sources(u: UnitFiles) -> list[Entry]:
-    """The game's files for the pack's three levels: full, coarse, far."""
-    # `10_` is the game's own full exterior; the plain file adds cockpit and crew stations (a bomber's fuselage
-    # glazing lives in those), so for aircraft it is taken only where there is no `10_`; a vehicle's or a ship's
-    # plain file is its full model and `10_` already a coarser one
-    if u.domain == "air":
-        main = u.get(f"10_{u.unit}.mgm") or u.get(f"{u.unit}.mgm")
-    else:
-        main = u.get(f"{u.unit}.mgm") or u.get(f"10_{u.unit}.mgm")
-    coarse = u.get(f"20_{u.unit}.mgm") or u.get(f"10_{u.unit}.mgm") or main
-    far = u.get(f"30_{u.unit}.mgm") or u.get(f"80_{u.unit}.mgm") or u.get(f"90_{u.unit}.mgm") or coarse
-    return [main, coarse, far]
+def game_chain(u: UnitFiles, name: str) -> tuple[list, dict, float]:
+    """A model's levels of detail as the game draws them, finest first, and its default arguments: the model itself
+    (what the game draws up close), then the files its `.txt` lists (`lod="<file>",<px>`: drawn below that many
+    pixels on screen). Without a list, the `10_`/`20_`/`30_` files beside it."""
+    stem = name[:-4] if name.lower().endswith(".mgm") else name
+    txt = u.get(stem + ".txt")
+    args: dict = {}
+    base, listed = 0.0, []
+    if txt is not None:
+        t = mgm.parse_txt(txt.read().decode("latin1", "replace"))
+        args = dict(t["args"])
+        base = args.pop(-1, 0.0)
+        listed = [u.get(p.rsplit("/", 1)[-1]) for p, _px in t["lods"]]
+    if not any(listed):
+        # a drivable vehicle's own levels are `_10_<tank>` for `_<tank>`
+        pre = "_" if stem.startswith("_") else ""
+        listed = [u.get(f"{pre}{k}_{stem[len(pre):]}.mgm") for k in (10, 20, 30)]
+    chain, seen = [], set()
+    for e in [u.get(stem + ".mgm"), *listed]:
+        if e is not None and e.name not in seen:
+            seen.add(e.name)
+            chain.append(e)
+    if not chain:
+        raise mgm.MgmError(f"{stem}.mgm not found")
+    return chain, args, base
 
 
 def default_args(u: UnitFiles) -> tuple[dict, float]:
@@ -456,38 +503,69 @@ def default_args(u: UnitFiles) -> tuple[dict, float]:
 
 
 DM_BUDGET = 400
+#: The far level: the game's first level after the coarse one with at least this many triangles.
+FAR_MIN = 600
 
 
-def _simplified(levels: list, domain: str) -> list:
-    """The pack's three levels from the posed ones ({part: [(verts, faces)]} each, full first): each simplified to
-    the viewer's budget; a coarse level coarser than the viewer's or without a moving part is made from the full."""
-    from .modelpack import BUDGET, tris
+def _count(level: dict) -> int:
+    return sum(len(f) for ps in level.values() for _v, f in ps)
 
-    lods = []
-    full: dict = {}
-    for i, posed_parts in enumerate(levels):
-        parts = {p: weld(*merge_list(v)) for p, v in posed_parts.items()}
-        parts = {p: x for p, x in parts.items() if len(x[1])}
-        budget = BUDGET.get(domain, BUDGET["ground"])[min(i, 2)]
-        if i == 0:
-            full = parts
-        elif full and (tris(parts) < 0.3 * budget or set(full) - set(parts)):
-            # the game's coarse form is coarser than the viewer's (some vehicles' 20_ have a few dozen triangles)
-            # or has lost a moving part: made from the full model instead
-            parts = full
-        if not parts:
-            continue
-        lod = simplify(parts, budget, domain)
-        if tris(lod) > 1.3 * budget:
-            lod = simplify(lod, int(budget * 0.8), domain)
-        while any(len(v) >= 65535 for v, _ in lod.values()):
-            lod = simplify(lod, int(tris(lod) * 0.7), domain)
-        lods.append(lod)
-    if not lods:
+
+def pick_lods(levels: list, domain: str) -> tuple[list, list]:
+    """The pack's three levels from the game's posed ones (part -> [(verts, faces)] each, finest first): full = the
+    game's finest whole, coarse = its next level, far = its first level after that with at least `FAR_MIN`
+    triangles. Only a level the game does not have is the one before it simplified (`BUDGET`, at least `FAR_MIN`
+    triangles). Every part is fitted under the viewer's vertex cap (`fit_parts`). Returns the levels and, for each,
+    whether it was simplified (or a jointed part had to be)."""
+    n = [_count(lv) for lv in levels]
+    if not levels or not n[0]:
         raise mgm.MgmError("no geometry at the default pose")
-    while len(lods) < 3:
-        lods.append(lods[-1])
-    return lods[:3]
+    chain = [0]
+    rest = [i for i in range(1, len(levels)) if 0 < n[i] < n[0]]
+    if rest:
+        chain.append(rest[0])
+        far = [i for i in rest[1:] if FAR_MIN <= n[i] < n[rest[0]]]
+        if far:
+            chain.append(far[0])
+    out, cut = [], []
+    for i in chain:
+        # each part welded whole, the inside copies of double-sided panels left out (`faces.py`), then fitted
+        merged = {p: weld(*merge_list(ps)) for p, ps in levels[i].items()}
+        merged, _dropped = drop_inner_twins({p: x for p, x in merged.items() if len(x[1])})
+        parts, c = fit_parts({p: [x] for p, x in merged.items()})
+        out.append(parts)
+        cut.append(c)
+    budgets = BUDGET.get(domain, BUDGET["ground"])
+    while len(out) < 3:
+        last = out[-1]
+        have = tris(last)
+        want = min(budgets[len(out)], max(int(FAR_MIN * 1.1), have // 3))
+        if want >= 0.9 * have:
+            # too small to be worth a coarser form: the same level again
+            out.append(last)
+            cut.append(cut[-1])
+            continue
+        parts, _c = fit_parts({p: [x] for p, x in simplify(last, want, domain).items()})
+        out.append(parts)
+        cut.append(True)
+    return out, cut
+
+
+def _borrow(m: mgm.Model, args, domain: str, kinds: set, assign=None) -> dict:
+    """Of a level of detail, only its rigid pieces of the given skinned kinds (`track`, `aerial`): what the finest
+    level draws skinned, as the game's next level has it."""
+    def only(line):
+        return (("track" in kinds and any(_TRACK.search(x.name) for x in line))
+                or ("aerial" in kinds and any(_AERIAL.search(x.name) for x in line)))
+
+    if not kinds - {"other"}:
+        return {}
+    return pose_parts(m, args, domain, assign=assign, only=only).parts
+
+
+def _add(level: dict, parts: dict) -> None:
+    for p, vs in parts.items():
+        level.setdefault(p, []).extend(vs)
 
 
 def _turret_joints(pivots: dict) -> dict:
@@ -503,30 +581,34 @@ def _turret_joints(pivots: dict) -> dict:
 def build_unit(u: UnitFiles, pack: Pack, key: str, kind: str, aliases: list, extra: dict,
                scripts: dict | None = None) -> dict:
     """Reads, poses, splits and writes one unit. Raises mgm.MgmError for a model it cannot read. `scripts`
-    (`vehicle_scripts`) lets a drivable vehicle be put together from its hull and crew stations (`tanks.py`)."""
+    (`vehicle_scripts`) lets a drivable vehicle be put together from its hull and crew stations (`tanks.py`) and an
+    aircraft get its gunner stations."""
     if u.domain == "ground" and scripts:
         veh = drivable(u, scripts)
         if veh is not None:
             return build_drivable(u, veh, scripts, pack, key, kind, aliases, extra)
-    args, base = default_args(u)
-    srcs = lod_sources(u)
-    models: dict = {}
+    chain, args, base = game_chain(u, f"{u.unit}.mgm")
+    stations = plane_stations(u, scripts) if u.domain == "air" and scripts else []
+    st_levels = [_plane_station_levels(u, st) for st in stations]
     levels = []
     pivots: dict = {}
     joints: dict = {}
     pieces: dict = {}
     gear_moves = False
-    for i, e in enumerate(srcs):
-        if e is None:
-            continue
-        m = models.get(e.name)
-        if m is None:
-            m = models[e.name] = _read(e)
+    for i, e in enumerate(chain):
+        m = _read(e)
         posed = _posed(m, args, base, u.domain, with_pieces=(i == 0))
+        level = posed.parts
         if i == 0:
             pivots, joints, pieces, gear_moves = posed.pivots, posed.joints, posed.pieces, posed.gear_moves
-        levels.append(posed.parts)
-    lods = _simplified(levels, u.domain)
+            if posed.skinned and len(chain) > 1:
+                _add(level, _borrow(_read(chain[1]), _Defaults(args, base), u.domain, posed.skinned))
+        for sl in st_levels:
+            # a station as many levels as it has; one without its own coarse forms on the full and coarse levels
+            if i < len(sl) or i < 2:
+                _add(level, sl[min(i, len(sl) - 1)])
+        levels.append(level)
+    lods, _cut = pick_lods(levels, u.domain)
     if u.domain != "air":
         joints = {**_turret_joints({p: v for p, v in pivots.items() if p in lods[0]}), **joints}
     dm = []
@@ -547,21 +629,78 @@ def build_unit(u: UnitFiles, pack: Pack, key: str, kind: str, aliases: list, ext
                       if k.startswith(f"{u.unit}-c") and "-wm" in k and k.endswith(".mgm")})
     if crew:
         extra = {**extra, "crew": crew, **({"gunnerTurrets": turrets} if turrets else {})}
+    if stations:
+        extra = {**extra, "stations": len(stations)}
     return pack.add_lods(u.unit, lods, u.domain, kind, key=key, pivots=pivots, joints=joints, aliases=aliases, dm=dm,
-                         fingerprint=u.fingerprint, extra=extra)
+                         fingerprint=fingerprint(u, scripts), extra=extra)
+
+
+# --- crew stations attached by a unit's script ------------------------------------------------------------------------
+
+#: The folder the aircraft's scripts are in (and `turrets/` under it).
+PLANE_SCRIPTS = "luascripts/worldobjects/planes/"
+
+
+def _euler(rot) -> np.ndarray:
+    """A script's `rotation= a, b, c` (degrees) as a 3x3 row-vector turn: `b` about y (up: `0, 180, 0` faces a rear
+    gunner's station backwards), then `a` about x, then `c` about z."""
+    a, b, c = (np.radians(float(x)) for x in (tuple(rot) + (0.0, 0.0, 0.0))[:3])
+
+    def turn(axis: int, ang: float) -> np.ndarray:
+        m = np.eye(3)
+        i, j = [k for k in range(3) if k != axis]
+        cs, sn = np.cos(ang), np.sin(ang)
+        m[i, i], m[i, j], m[j, i], m[j, j] = cs, sn, -sn, cs
+        return m
+
+    return turn(1, b) @ turn(0, a) @ turn(2, c)
+
+
+def _place(parts: dict, st: tanks.Station) -> dict:
+    """A station's parts (in its own frame) moved to where its script attaches it."""
+    r = _euler(st.rotation)
+    return {p: [(v @ r + st.at, f) for v, f in vs] for p, vs in parts.items()}
+
+
+def plane_stations(u: UnitFiles, scripts: dict) -> list:
+    """An aircraft's gunner stations its script attaches (`[attach=n]` with a `Turrets/` object; one written commented
+    out is left off, as the game does) whose outside model (`VisualImage=0`) is in the unit's folder."""
+    e = scripts.get(f"{PLANE_SCRIPTS}{u.unit}.txt") if scripts else None
+    if e is None:
+        return []
+
+    def read(path: str) -> str | None:
+        x = scripts.get(path)
+        return x.read().decode("latin1", "replace") if x is not None else None
+
+    veh = tanks.parse_vehicle(u.unit, e.read().decode("latin1", "replace"), read)
+    if veh is None:
+        return []
+    return [st for st in veh.stations if st.visual and u.get(st.visual.rsplit("/", 1)[-1])]
+
+
+def _plane_station_levels(u: UnitFiles, st: tanks.Station) -> list:
+    """A gunner station's outside model, each of its levels posed at its defaults (guns at their middle) and put on
+    the aircraft: [part -> [(verts, faces)]]; drawn with the airframe (`hull`)."""
+    chain, args, base = game_chain(u, st.visual.rsplit("/", 1)[-1])
+    out = []
+    for e in chain:
+        posed = pose_parts(_read(e), _Defaults(args, base), "station", assign=lambda line: "hull")
+        out.append(_place(posed.parts, st))
+    return out
 
 
 # --- drivable vehicles (Tank Crew) ---------------------------------------------------------------------------------
 
 
 def vehicle_scripts(root: Path) -> dict:
-    """The install's vehicle scripts (`luascripts/worldobjects/vehicles/`, with `turrets/`): lower-case path ->
-    Entry."""
+    """The install's vehicle and aircraft scripts (`luascripts/worldobjects/vehicles/` and `.../planes/`, with
+    `turrets/`): lower-case path -> Entry."""
     out: dict = {}
     for archive in sorted((root / "data").glob("Scripts*.gtp")):
         for e in read_table(archive):
             name = e.name.strip("/")
-            if name.startswith(tanks.SCRIPTS) and name.endswith(".txt"):
+            if name.startswith((tanks.SCRIPTS, PLANE_SCRIPTS)) and name.endswith(".txt"):
                 out.setdefault(name, e)
     return out
 
@@ -580,29 +719,6 @@ def drivable(u: UnitFiles, scripts: dict) -> tanks.Vehicle | None:
     if veh is None or veh.main is None or not u.get(veh.visual.rsplit("/", 1)[-1]):
         return None
     return veh
-
-
-def _component_levels(u: UnitFiles, visual: str, plain_first: bool = False) -> tuple[list, dict, float]:
-    """A component model's levels and its default arguments: the game's own list in its `.txt` (full first), after
-    the plain model when `plain_first` (a crew station's outside model, whose own levels of detail may lose its
-    gun's animation), the plain model alone when the `.txt` names none. A hull's plain model holds the inside and
-    the tracks drawn by skinning, so a hull's levels are the listed ones."""
-    name = visual.rsplit("/", 1)[-1]
-    txt = u.get(name[:-4] + ".txt") if name.endswith(".mgm") else None
-    args: dict = {}
-    base, files = 0.0, []
-    if txt is not None:
-        t = mgm.parse_txt(txt.read().decode("latin1", "replace"))
-        args = dict(t["args"])
-        base = args.pop(-1, 0.0)
-        files = [u.get(p.rsplit("/", 1)[-1]) for p, _px in t["lods"]]
-    files = [f for f in files if f is not None]
-    if plain_first or not files:
-        files = [u.get(name), *files]
-    files = [f for f in files if f is not None]
-    if not files:
-        raise mgm.MgmError(f"{name} not found")
-    return [files[0], files[min(1, len(files) - 1)], files[-1]], args, base
 
 
 def _turned_nodes(m: mgm.Model, wanted: list, args) -> tuple:
@@ -791,8 +907,9 @@ class _Defaults(dict):
 def _station_component(u: UnitFiles, st: tanks.Station, main: bool, on_turret: bool) -> _Component:
     """A crew station's model posed at rest (gun level, straight ahead) and moved to its place on the hull; the main
     station's parts are `turret` and `gun` (an assault gun's mount: `turret` is what traverses, the rest `hull`)."""
-    files, args, base = _component_levels(u, st.visual, plain_first=True)
+    files, args, base = game_chain(u, st.visual.rsplit("/", 1)[-1])
     comp = _Component([])
+    turn = _euler(st.rotation)
     for i, e in enumerate(files):
         m = _read(e)
         gun = mount = None
@@ -840,16 +957,16 @@ def _station_component(u: UnitFiles, st: tanks.Station, main: bool, on_turret: b
             return "turret" if on_turret else "hull"
 
         posed = pose_parts(m, pose_args, "ground", assign=assign)
-        comp.parts.append({p: [(v + st.at, f) for v, f in vs] for p, vs in posed.parts.items()})
+        comp.parts.append(_place(posed.parts, st))
         if i == 0 and main:
             anim, _shown = mgm.pose(m, pose_args)
             world = mgm.world_matrices(m, anim)
             if gun is not None:
-                comp.pivots["gun"] = world[id(gun)][3, :3] + st.at
+                comp.pivots["gun"] = world[id(gun)][3, :3] @ turn + st.at
             if st.full_turn:
                 comp.pivots["turret"] = st.at.copy()
             elif mount is not None:
-                comp.pivots["turret"] = world[id(mount)][3, :3] + st.at
+                comp.pivots["turret"] = world[id(mount)][3, :3] @ turn + st.at
     return comp
 
 
@@ -876,15 +993,21 @@ def build_drivable(u: UnitFiles, veh: tanks.Vehicle, scripts: dict, pack: Pack, 
                    extra: dict) -> dict:
     """A drivable vehicle put together: the hull, each crew station's model at its place (the main gun's turret and
     gun as joints), and its hit body's armour plates and modules with their thickness as `dm` pieces."""
-    files, args, base = _component_levels(u, veh.visual)
-    levels: list = [{} for _ in range(3)]
+    # the hull's levels as the game draws them: its full model up close (the tracks in it are skinned: taken rigid
+    # from the next level), then the listed ones
+    files, args, base = game_chain(u, veh.visual.rsplit("/", 1)[-1])
+    levels: list = [{} for _ in files]
     for i, e in enumerate(files):
         m = _read(e)
         hull_args = _Defaults(args, base)
         hull_args.update(_closed_hatches(m, hull_args, set()))
         posed = pose_parts(m, hull_args, "ground", assign=lambda line: "hull")
-        for p, vs in posed.parts.items():
-            levels[i].setdefault(p, []).extend(vs)
+        _add(levels[i], posed.parts)
+        if posed.skinned and i + 1 < len(files):
+            nxt = _read(files[i + 1])
+            nxt_args = _Defaults(args, base)
+            nxt_args.update(_closed_hatches(nxt, nxt_args, set()))
+            _add(levels[i], _borrow(nxt, nxt_args, "ground", posed.skinned, assign=lambda line: "hull"))
     main = veh.main
     pivots: dict = {}
     comps: dict = {}
@@ -893,12 +1016,11 @@ def build_drivable(u: UnitFiles, veh: tanks.Vehicle, scripts: dict, pack: Pack, 
             continue
         comp = _station_component(u, st, st is main, _on_turret(st, main))
         comps[st.index] = comp
-        for i in range(3):
-            for p, vs in comp.parts[i].items():
-                levels[i].setdefault(p, []).extend(vs)
+        for i, level in enumerate(levels):
+            _add(level, comp.parts[min(i, len(comp.parts) - 1)])
         if st is main:
             pivots.update({p: [round(float(x), 4) for x in v] for p, v in comp.pivots.items()})
-    lods = _simplified(levels, "ground")
+    lods, _cut = pick_lods(levels, "ground")
     pivots = {p: v for p, v in pivots.items() if p in lods[0]}
     joints = _turret_joints(pivots)
 
@@ -944,7 +1066,8 @@ def build_drivable(u: UnitFiles, veh: tanks.Vehicle, scripts: dict, pack: Pack, 
 
             def part_of(v, p=("turret" if on_turret else "hull")):
                 return p
-        add(prefix, tanks.hit_objects(t, st.eloss), st.at, part_of)
+        add(prefix, [(name, v @ _euler(st.rotation), f, mm, group)
+                     for name, v, f, mm, group in tanks.hit_objects(t, st.eloss)], st.at, part_of)
     armour = [x for x in dm if x[3]["group"] == "armour"]
     extra = {**extra, "drivable": True, "stations": len(comps)}
     if armour:
@@ -964,13 +1087,21 @@ def fingerprint(u: UnitFiles, scripts: dict | None = None) -> str:
         veh = drivable(u, scripts)
         if veh is not None:
             return _drivable_fingerprint(u, veh, scripts)
+    if u.domain == "air" and scripts:
+        stations = plane_stations(u, scripts)
+        if stations:
+            return _scripts_fingerprint(u, [f"{PLANE_SCRIPTS}{u.unit}.txt", *(s.script for s in stations)], scripts)
     return u.fingerprint
 
 
 def _drivable_fingerprint(u: UnitFiles, veh: tanks.Vehicle, scripts: dict) -> str:
+    return _scripts_fingerprint(u, [f"{tanks.SCRIPTS}{u.unit}.txt", *(s.script for s in veh.stations)], scripts)
+
+
+def _scripts_fingerprint(u: UnitFiles, paths: list, scripts: dict) -> str:
     """The unit's own files and the scripts it is put together from."""
     h = hashlib.sha256(u.fingerprint.encode())
-    for p in sorted({f"{tanks.SCRIPTS}{u.unit}.txt", *(s.script for s in veh.stations)}):
+    for p in sorted(set(paths)):
         e = scripts.get(p)
         if e is not None:
             h.update(f"{p}:{e.size}:{e.archive.name}:{e.offset};".encode())

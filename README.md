@@ -148,7 +148,9 @@ heat3d-il2-level --check                            # what is found and what is 
 `models` writes `<levels>\model-packs\il2\` (one `.glb` per unit and
 `model-pack.json`); the 3DHeat viewer then draws each unit of a recording as
 its own model at its true size, with turning propellers, landing gear that
-folds away in flight and a tank's turret and gun following the data. The
+folds away in flight and a tank's turret and gun following the data. Up close
+it is the game's own full model, not simplified (with a bomber's gunner
+stations); farther away the game's own coarser models. The
 tanks you drive (Tank Crew) come with their armour plates (thickness in mm)
 and modules (ammunition, fuel, engine, transmission...) for the viewer's hit
 analysis.

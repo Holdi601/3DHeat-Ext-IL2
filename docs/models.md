@@ -34,8 +34,8 @@ With the standalone program (no Python needed) the same commands are
 `heat3d-il2 models ...` and `heat3d-il2 catalog ...`.
 
 That writes `<levels>\model-packs\il2\` and `<levels>\il2\catalog.json`. With
-`HEAT3D_LEVELS` set, `--levels` can be left out. A first run takes a few
-minutes; a later run redoes only units whose files changed (`--force` redoes
+`HEAT3D_LEVELS` set, `--levels` can be left out. A first run takes about half
+an hour and writes about 0.3 GB; a later run redoes only units whose files changed (`--force` redoes
 all).
 
 `--check` says what was found and what is missing (the install, the archives,
@@ -43,10 +43,17 @@ free disk space) and stops; `--check --json` says the same as one JSON object.
 
 ## What a unit's model holds
 
-- three levels of detail, made from the game's own: the full model, its
-  coarser form and its far form, each posed as the game shows the unit at rest
-  (landing gear down, control surfaces centred) and simplified to the viewer's
-  budget (about 16,000, 3,000 and 800 triangles for an aircraft);
+- three levels of detail, the game's own: the full model the game draws up
+  close, whole (never simplified), its next level (`10_`), and the first level
+  after that with at least 600 triangles (`20_` for most aircraft); only a
+  level the game does not have is simplified from the one before it. Each is
+  posed as the game shows the unit at rest (landing gear down, control
+  surfaces centred). A part over 65,000 vertices is split in pieces (`hull`,
+  `hull.2`, ...) for the viewer;
+- an aircraft's gunner stations (an He 111's dorsal and ventral positions),
+  put on it where and as its script attaches them;
+- each face once, the side that faces out (the game draws some panels on both
+  sides, the inside for the cockpit view);
 - parts the viewer moves, from the model's own node names and animations:
   `rotor.N` for each propeller (its hub, axis and diameter), `gear` for
   retractable landing gear (fixed gear stays on the airframe), `turret` and
@@ -61,10 +68,11 @@ free disk space) and stops; `--check --json` says the same as one JSON object.
 A tank or assault gun the player drives is put together the way the game puts
 it together: the hull, and each crew station with a weapon (the turret or the
 assault gun's mount, the commander's cupola, the hull machine gun) at its place
-on the hull. The hull comes from the game's own outside levels of detail; the
-gun is posed level and straight ahead, the hatches shut and the machine guns
-pointing forward, so the model has the vehicle's true size. Its index entry
-adds:
+on the hull. The hull is the game's full model with its own levels of detail
+(the tracks, which the game bends along their bones, come from its next
+level); the gun is posed level and straight ahead, the hatches shut and the
+machine guns pointing forward, so the model has the vehicle's true size. Its
+index entry adds:
 
 - `turret` and `gun` as joints (`turret` turns about its ring, `gun` raises on
   the turret; an assault gun's limited traverse is its `turret`), with the
@@ -82,8 +90,9 @@ adds:
 In the catalogue these tanks carry the game's own name for them (`Pz.Kpfw.IV
 Ausf.G`, beside the computer-driven `PzKpfw IV Ausf.G`) and `drivable: true`.
 
-Muzzle flashes, smoke, lights, markings, propeller blur, damaged states and the
-cockpit are left out. A model that does not read as expected is skipped and
+Muzzle flashes, smoke, light glows, markings, propeller blur, damaged states,
+the inner structure shown when a skin panel is shot away, the debris decal on
+the ground beside a gun and the cockpit are left out. A model that does not read as expected is skipped and
 named (`skipped <unit>: <why>`); the run goes on.
 
 IL-2 Series (Korea) keeps the file names in its archives hashed; its models are
