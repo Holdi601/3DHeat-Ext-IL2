@@ -158,7 +158,9 @@ class TextureIndex:
                     out.setdefault(n, e)
         return cls(out)
 
-    def find(self, name: str, folder: str, unit: str) -> Entry | None:
+    def find(self, name: str, folder: str, unit: str, near_only: bool = False) -> Entry | None:
+        """The `.dds` a texture name stands for: the unit's own, else the common one, else (unless `near_only`) one
+        of the same name elsewhere under `graphics/`."""
         s = stem(name)
         if not s or s in BLANK:
             return None
@@ -166,6 +168,8 @@ class TextureIndex:
             e = self.by_path.get(p)
             if e is not None:
                 return e
+        if near_only:
+            return None
         # elsewhere under graphics/ (another unit's folder shares it): the unit's own folder kind first
         cands = sorted(self.by_stem.get(s, []), key=lambda p: (not p.startswith(f"graphics/{folder}/"), p))
         return self.by_path[cands[0]] if cands else None
@@ -233,7 +237,10 @@ class Materials:
         e = None
         if self.index is not None:
             if self.folder != "planes":
-                e = self.index.find(stem(m.texture) + "_su", self.folder, self.unit)
+                # the summer copy beside the texture itself (another unit's copy of that name is another layout)
+                base = self.index.find(m.texture, self.folder, self.unit, near_only=True)
+                if base is not None:
+                    e = self.index.by_path.get(base.name.strip("/")[:-4] + "_su.dds")
             e = e or self.index.find(m.texture, self.folder, self.unit)
         if e is None:
             m.failed = "not found"
