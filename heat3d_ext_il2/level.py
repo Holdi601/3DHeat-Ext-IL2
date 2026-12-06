@@ -66,6 +66,10 @@ class MapSource:
     notes: list[str] = field(default_factory=list)
     wtr: Entry | None = None  # the exact water mask (water.wtr)
     towns: list = field(default_factory=list)  # town ground-decal meshes (towns.mesh, cities.mesh, ...)
+    #: The ground's colour (`groundtex.py`): the map's textures.tini, the archive files by path, its forest_map.wtr.
+    tini: Entry | None = None
+    files: dict | None = None
+    forest: Entry | None = None
 
     def corners(self) -> dict[str, tuple[float, float]] | None:
         """The four corners' (lat, lon), if the map's height.hini gives them."""
@@ -223,7 +227,8 @@ def _add_towns(src, positions, parts, record, notes, heights, rows, cols, h, cel
 
 
 def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, frame: str = "enu",
-          origin: tuple[float, float] | None = None, water: bool = True, towns: bool = True, log=print) -> dict:
+          origin: tuple[float, float] | None = None, water: bool = True, towns: bool = True, textures: bool = True,
+          log=print) -> dict:
     t0 = time.time()
     out_dir.mkdir(parents=True, exist_ok=True)
     hini = src.hini
@@ -278,9 +283,11 @@ def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, fr
                       "suspiciousSectors": decoded["suspicious_sectors"]},
         "notRead": ["buildings and airfields: the map files hold town footprints only (drawn), the buildings are "
                     "placed by the game at run time; airfields are mission objects",
-                    "forests (forest_map.wtr: its blocks are read, the shapes inside them are not decoded)",
+                    "forests as trees (forest_map.wtr: its 400 m blocks are read and coloured on the ground, the "
+                    "shapes inside them are not decoded)",
                     "the exact shore inside water.wtr's 400 m blocks (narrowed with the water map instead)",
-                    "the ground's textures"],
+                    "the ground's fine detail (each 800 m ground tile is drawn a few pixels wide; detail, bump and "
+                    "road textures are not drawn)"],
     }
     if hini:
         lim = {k: hini.number(k) for k in ("limitMinX", "limitMinZ", "limitMaxX", "limitMaxZ")}
@@ -337,6 +344,27 @@ def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, fr
     positions = [verts]
     parts = [Part(name=f"ground:{src.name}", faces=faces, colour=(0.42, 0.40, 0.34))]
     record["parts"] = {"ground": {"triangles": int(len(faces)), "height": [float(heights.min()), float(heights.max())]}}
+    ground_uv = None
+    if textures and src.tini is not None and src.files is not None:
+        try:
+            from .groundtex import ground_image
+
+            got = ground_image(src.tini.read().decode("latin1", "replace"), src.files,
+                               src.forest.read() if src.forest is not None else None, log=log)
+        except Exception as e:  # the ground's colour never costs the level
+            got = None
+            notes.append(f"the ground's colour not read ({type(e).__name__}: {e})")
+        if got is not None:
+            image, tex_info = got
+            parts[0].texture = image
+            # the tile map spans the heightmap: sample (row, column) at (column / width, row / height) of the image
+            uu = np.broadcast_to(cols[None, :] / float(w), (len(rows), len(cols)))
+            vv = np.broadcast_to(rows[:, None] / float(h), (len(rows), len(cols)))
+            ground_uv = np.stack([uu.ravel(), vv.ravel()], 1).astype(np.float32)
+            record["parts"]["ground"]["texture"] = {"from": "textures.tini: texturemap.bmp tiles"
+                                                    + (" and forest_map.wtr blocks" if "forest" in tex_info else ""),
+                                                    **tex_info}
+            log(f"  ground colour {tex_info['image'][0]}x{tex_info['image'][1]} from {tex_info['tileTextures']} tiles")
 
     if water:
         nr, nc = len(rows) - 1, len(cols) - 1
@@ -389,7 +417,12 @@ def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, fr
 
     glb_path = out_dir / f"{src.name}.glb"
     tmp = glb_path.with_suffix(".glb.part")
-    write_glb(tmp, np.concatenate(positions), parts=parts)
+    allpos = np.concatenate(positions)
+    uvs = None
+    if ground_uv is not None:
+        uvs = np.zeros((len(allpos), 2), np.float32)
+        uvs[:len(ground_uv)] = ground_uv
+    write_glb(tmp, allpos, parts=parts, uvs=uvs)
     tmp.replace(glb_path)
     record["seconds"] = round(time.time() - t0, 1)
     (out_dir / f"{src.name}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")

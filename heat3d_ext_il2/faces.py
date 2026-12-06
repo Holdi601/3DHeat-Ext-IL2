@@ -127,10 +127,21 @@ def _side_out(grid: _Grid, c: np.ndarray, n: np.ndarray, off: float) -> tuple[np
     return out[0], out[1]
 
 
+def _corners(v: np.ndarray, f: np.ndarray) -> np.ndarray:
+    """Faces by their corners' places: textured vertices (position, UV, material) at one place counted as one, so the
+    inside copy of a panel, mapped elsewhere in the texture, is still found as its outside's twin."""
+    f = np.asarray(f, np.int64)
+    if v.shape[1] <= 3 or not len(f):
+        return f
+    _, inv = np.unique(np.round(np.asarray(v[:, :3], np.float64) / 1e-4).astype(np.int64), axis=0,
+                       return_inverse=True)
+    return inv.reshape(-1)[f]
+
+
 def drop_inner_twins(parts: dict, cell: float | None = None) -> tuple[dict, int]:
     """Part -> (verts, faces) with each double-sided panel's inside copy left out (module doc). Twins are found within
     a part, on shared corners (weld the part first). Returns the parts and how many triangles were left out."""
-    allt = [np.asarray(v, np.float64)[np.asarray(f, np.int64)] for v, f in parts.values() if len(f)]
+    allt = [np.asarray(v, np.float64)[:, :3][np.asarray(f, np.int64)] for v, f in parts.values() if len(f)]
     if not allt:
         return parts, 0
     tris_all = np.concatenate(allt)
@@ -139,7 +150,7 @@ def drop_inner_twins(parts: dict, cell: float | None = None) -> tuple[dict, int]
         cell = min(0.1, max(0.01, diag / 1500))
     pairs = {}
     for name, (v, f) in parts.items():
-        pr = twin_pairs(f)
+        pr = twin_pairs(_corners(v, f))
         if len(pr):
             pairs[name] = pr
     if not pairs:
@@ -149,7 +160,7 @@ def drop_inner_twins(parts: dict, cell: float | None = None) -> tuple[dict, int]
     dropped = 0
     for name, pr in pairs.items():
         v, f = parts[name]
-        v = np.asarray(v, np.float64)
+        v = np.asarray(v, np.float64)[:, :3]
         t = v[f[pr[:, 0]]]
         c = t.mean(1)
         n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])

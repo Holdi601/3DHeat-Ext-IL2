@@ -39,7 +39,10 @@ from pathlib import Path
 
 import numpy as np
 
+from contextlib import contextmanager
+
 from . import mgm, tanks
+from . import textures as tx
 from .gtp import Entry, read_table
 from .faces import drop_inner_twins
 from .modelpack import BUDGET, Pack, fit_parts, simplify, tris, weld
@@ -376,11 +379,19 @@ def pose_parts(model: mgm.Model, args: dict, domain: str, with_pieces: bool = Fa
             # a straight strip: left out here, its kind noted (the caller takes it from the next level of detail)
             skinned.add(_skin_kind(line))
             continue
-        mesh = mgm.node_mesh(model, n, cache)
+        mats = _MATS
+        mesh = mgm.node_mesh(model, n, cache, uv=mats is not None)
         if mesh is None:
             continue
-        v, f = mesh
+        v, f = mesh[:2]
         v = (np.c_[v, np.ones(len(v))] @ world[id(n)])[:, :3]
+        if mats is not None:
+            # each vertex with its base-colour UV and its material (`modelpack.ATTR_COLS`)
+            k = mats.slot(n.chunk.material, n.chunk.textures)
+            uv = mesh[2]
+            if uv is None:
+                uv, k = np.zeros((len(v), 2)), -(k + 1)
+            v = np.c_[v, uv, np.full(len(v), float(k))]
         # the game's front faces are clockwise; the viewer lights a face by its counter-clockwise normal
         f = f[:, ::-1]
         part = "hull"
@@ -414,7 +425,7 @@ def pose_parts(model: mgm.Model, args: dict, domain: str, with_pieces: bool = Fa
         if with_pieces:
             region = _region(line, labels)
             if region:
-                pieces.setdefault(region, ([], part))[0].append((v, f))
+                pieces.setdefault(region, ([], part))[0].append((v[:, :3], f))
     pivots: dict = {}
     joints: dict = {}
     for nid, (n, axis) in spins.items():
@@ -427,14 +438,14 @@ def pose_parts(model: mgm.Model, args: dict, domain: str, with_pieces: bool = Fa
         ax = ax / (np.linalg.norm(ax) or 1.0)
         if ax[0] < 0:
             ax = -ax
-        vs = np.concatenate([v for v, _ in parts[name]])
+        vs = np.concatenate([v[:, :3] for v, _ in parts[name]])
         rel = vs - at
         radial = rel - np.outer(rel @ ax, ax)
         joints[name] = {"spin": "rotor", "pivot": [round(float(x), 4) for x in at],
                         "axis": [round(float(x), 4) for x in ax],
                         "diameter": round(float(2 * np.linalg.norm(radial, axis=1).max()), 3)}
     if "gear" in parts:
-        vs = np.concatenate([v for v, _ in parts["gear"]])
+        vs = np.concatenate([v[:, :3] for v, _ in parts["gear"]])
         lo, hi = vs.min(0), vs.max(0)
         pivots["gear"] = [round(float((lo[0] + hi[0]) / 2), 4), round(float(hi[1]), 4),
                           round(float((lo[2] + hi[2]) / 2), 4)]
@@ -442,7 +453,7 @@ def pose_parts(model: mgm.Model, args: dict, domain: str, with_pieces: bool = Fa
         if p in parts and p in origin:
             pivots[p] = [round(float(x), 4) for x in origin[p]]
         elif p in parts:
-            vs = np.concatenate([v for v, _ in parts[p]])
+            vs = np.concatenate([v[:, :3] for v, _ in parts[p]])
             lo, hi = vs.min(0), vs.max(0)
             if p == "turret":
                 pivots[p] = [round(float((lo[0] + hi[0]) / 2), 4), round(float(lo[1]), 4), round(float((lo[2] + hi[2]) / 2), 4)]
@@ -578,15 +589,40 @@ def _turret_joints(pivots: dict) -> dict:
     return out
 
 
+#: The unit's materials while it is built (`textures.Materials`): `pose_parts` then writes each vertex with its UV and
+#: material. None: positions only.
+_MATS = None
+
+
+@contextmanager
+def _materials(u: UnitFiles, textured: bool):
+    global _MATS
+    old = _MATS
+    if textured and u.files:
+        root = next(iter(u.files.values())).archive.parent.parent
+        _MATS = tx.Materials(u.folder, u.unit, tx.index_for(root))
+    else:
+        _MATS = None
+    try:
+        yield _MATS
+    finally:
+        _MATS = old
+
+
 def build_unit(u: UnitFiles, pack: Pack, key: str, kind: str, aliases: list, extra: dict,
-               scripts: dict | None = None) -> dict:
+               scripts: dict | None = None, textured: bool = True) -> dict:
     """Reads, poses, splits and writes one unit. Raises mgm.MgmError for a model it cannot read. `scripts`
     (`vehicle_scripts`) lets a drivable vehicle be put together from its hull and crew stations (`tanks.py`) and an
-    aircraft get its gunner stations."""
-    if u.domain == "ground" and scripts:
-        veh = drivable(u, scripts)
-        if veh is not None:
-            return build_drivable(u, veh, scripts, pack, key, kind, aliases, extra)
+    aircraft get its gunner stations. `textured`: with each material's base-colour image (`textures.py`)."""
+    with _materials(u, textured) as mats:
+        if u.domain == "ground" and scripts:
+            veh = drivable(u, scripts)
+            if veh is not None:
+                return build_drivable(u, veh, scripts, pack, key, kind, aliases, extra, materials=mats)
+        return _build_unit(u, pack, key, kind, aliases, extra, scripts, mats)
+
+
+def _build_unit(u: UnitFiles, pack: Pack, key: str, kind: str, aliases: list, extra: dict, scripts, mats) -> dict:
     chain, args, base = game_chain(u, f"{u.unit}.mgm")
     stations = plane_stations(u, scripts) if u.domain == "air" and scripts else []
     st_levels = [_plane_station_levels(u, st) for st in stations]
@@ -632,7 +668,7 @@ def build_unit(u: UnitFiles, pack: Pack, key: str, kind: str, aliases: list, ext
     if stations:
         extra = {**extra, "stations": len(stations)}
     return pack.add_lods(u.unit, lods, u.domain, kind, key=key, pivots=pivots, joints=joints, aliases=aliases, dm=dm,
-                         fingerprint=fingerprint(u, scripts), extra=extra)
+                         fingerprint=fingerprint(u, scripts), extra=extra, materials=mats)
 
 
 # --- crew stations attached by a unit's script ------------------------------------------------------------------------
@@ -659,7 +695,7 @@ def _euler(rot) -> np.ndarray:
 def _place(parts: dict, st: tanks.Station) -> dict:
     """A station's parts (in its own frame) moved to where its script attaches it."""
     r = _euler(st.rotation)
-    return {p: [(v @ r + st.at, f) for v, f in vs] for p, vs in parts.items()}
+    return {p: [(np.c_[v[:, :3] @ r + st.at, v[:, 3:]], f) for v, f in vs] for p, vs in parts.items()}
 
 
 def plane_stations(u: UnitFiles, scripts: dict) -> list:
@@ -977,7 +1013,7 @@ def _nearest_part(points: np.ndarray, parts: dict) -> str:
     for p, vs in parts.items():
         if p not in ("hull", "turret", "gun") or not vs:
             continue
-        v = np.concatenate([x for x, _ in vs])
+        v = np.concatenate([x[:, :3] for x, _ in vs])
         d = float(np.min(np.einsum("ij,ij->i", v - c, v - c)))
         if d < best_d:
             best, best_d = p, d
@@ -990,7 +1026,7 @@ def _on_turret(st: tanks.Station, main: tanks.Station | None) -> bool:
 
 
 def build_drivable(u: UnitFiles, veh: tanks.Vehicle, scripts: dict, pack: Pack, key: str, kind: str, aliases: list,
-                   extra: dict) -> dict:
+                   extra: dict, materials=None) -> dict:
     """A drivable vehicle put together: the hull, each crew station's model at its place (the main gun's turret and
     gun as joints), and its hit body's armour plates and modules with their thickness as `dm` pieces."""
     # the hull's levels as the game draws them: its full model up close (the tracks in it are skinned: taken rigid
@@ -1077,7 +1113,7 @@ def build_drivable(u: UnitFiles, veh: tanks.Vehicle, scripts: dict, pack: Pack, 
         left, right, down, up = main.aim
         extra.update({"yawLimits": [left, right], "pitchLimits": [-abs(down), up]})
     return pack.add_lods(u.unit, lods, "ground", kind, key=key, pivots=pivots, joints=joints, aliases=aliases, dm=dm,
-                         fingerprint=_drivable_fingerprint(u, veh, scripts), extra=extra)
+                         fingerprint=_drivable_fingerprint(u, veh, scripts), extra=extra, materials=materials)
 
 
 def fingerprint(u: UnitFiles, scripts: dict | None = None) -> str:

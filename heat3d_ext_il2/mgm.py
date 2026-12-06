@@ -412,8 +412,26 @@ def chunk_positions(model: Model, c: Chunk) -> np.ndarray:
     return a[:, :12].copy().view("<f4").reshape(c.nv, 3).astype(np.float64)
 
 
-def node_mesh(model: Model, n: Node, cache: dict) -> tuple[np.ndarray, np.ndarray] | None:
-    """A node's own triangles: (vertices in the node's frame after its offset, faces), or None."""
+#: Byte offset of a vertex's base-colour UV by vertex size: after position and normal in every rigid layout (36,
+#: 40, 44, 48, 60, 68, 76, 88 bytes); a skinned vertex (116 bytes) has its bone weights first.
+UV_AT = {116: 76}
+
+
+def chunk_uvs(model: Model, c: Chunk) -> np.ndarray | None:
+    """A chunk's base-colour UVs (v down the image, as glTF has it), or None where its layout has none."""
+    at = UV_AT.get(c.stride, 24)
+    if c.stride < at + 8 or c.voff + c.nv * c.stride > len(model.data):
+        return None
+    a = np.frombuffer(model.data, np.uint8, c.nv * c.stride, c.voff).reshape(c.nv, c.stride)
+    uv = a[:, at:at + 8].copy().view("<f4").reshape(c.nv, 2).astype(np.float64)
+    if not np.isfinite(uv).all() or np.abs(uv).max(initial=0.0) > 1e4:
+        return None
+    return uv
+
+
+def node_mesh(model: Model, n: Node, cache: dict, uv: bool = False):
+    """A node's own triangles: (vertices in the node's frame after its offset, faces), or None. With `uv`, a third
+    item: each vertex's base-colour UV (None where the chunk has none)."""
     c = n.chunk
     if c is None or not n.ni or not n.nv:
         return None
@@ -428,7 +446,13 @@ def node_mesh(model: Model, n: Node, cache: dict) -> tuple[np.ndarray, np.ndarra
         return None
     used, inv = np.unique(idx, return_inverse=True)
     v = np.c_[pos[used], np.ones(len(used))] @ n.offset
-    return v[:, :3], inv.reshape(-1, 3)
+    if not uv:
+        return v[:, :3], inv.reshape(-1, 3)
+    key = ("uv", id(c))
+    if key not in cache:
+        cache[key] = chunk_uvs(model, c)
+    uvs = cache[key]
+    return v[:, :3], inv.reshape(-1, 3), (uvs[used] if uvs is not None else None)
 
 
 def parse_txt(text: str) -> dict:

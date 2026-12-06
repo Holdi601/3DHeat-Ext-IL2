@@ -81,6 +81,8 @@ def maps_great_battles(root: Path) -> list[MapSource]:
         src.wtr = files.get(hini.path("water") or "")
         # The ground-decal meshes the map draws (textures.tini's surface_meshN); their town faces are kept.
         tini = files.get(name.rsplit("/", 1)[0] + "/textures.tini")
+        src.tini, src.files = tini, files
+        src.forest = files.get(hini.path("forest_map") or "")
         if tini is not None:
             t = parse_hini(tini.read())
             meshes = [t.path(k) for k in sorted(t.values) if k.startswith("surface_mesh")]

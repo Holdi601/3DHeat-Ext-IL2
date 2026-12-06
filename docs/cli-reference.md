@@ -11,18 +11,25 @@ The other pages explain each command step by step.
 ## `heat3d-il2-level`
 
 ```text
-usage: heat3d-il2-level [-h] [--version] {list,extract} ...
+usage: heat3d-il2-level [-h] [--version] [--check] [--json] [--levels LEVELS]
+                        {list,extract,models,catalog} ...
 
 IL-2 Sturmovik maps into 3DHeat .glb levels
 
 positional arguments:
-  {list,extract}
-    list          list the maps found
-    extract       extract maps
+  {list,extract,models,catalog}
+    list                list the maps found
+    extract             extract maps
+    models              every aircraft, vehicle, gun and ship model as a local 3DHeat
+                        model pack
+    catalog             the units of your install as <levels>/il2/catalog.json
 
 options:
-  -h, --help      show this help message and exit
-  --version       show program's version number and exit
+  -h, --help            show this help message and exit
+  --version             show program's version number and exit
+  --check               say what is found and what is missing, then stop
+  --json                with --check: as one JSON object
+  --levels LEVELS       the 3DHeat levels folder (default: HEAT3D_LEVELS)
 ```
 
 ## `list`
@@ -41,7 +48,7 @@ options:
 usage: heat3d-il2-level extract [-h] [--all] -o OUT [--game GAME]
                                 [--max-grid MAX_GRID] [--frame {enu,game}]
                                 [--origin LAT LON] [--no-water] [--no-towns]
-                                [--skip-existing]
+                                [--no-textures] [--skip-existing]
                                 [maps ...]
 
 positional arguments:
@@ -61,6 +68,7 @@ options:
                        centre
   --no-water           leave the water out
   --no-towns           leave the town footprints out
+  --no-textures        leave the ground's colour image out
   --skip-existing      leave maps whose .glb exists
 ```
 

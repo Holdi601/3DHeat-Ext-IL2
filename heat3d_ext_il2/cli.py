@@ -53,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="origin of the enu frame (a recording's geo); default: the map's centre")
     ex.add_argument("--no-water", action="store_true", help="leave the water out")
     ex.add_argument("--no-towns", action="store_true", help="leave the town footprints out")
+    ex.add_argument("--no-textures", action="store_true", help="leave the ground's colour image out")
     ex.add_argument("--skip-existing", action="store_true", help="leave maps whose .glb exists")
     mo = sub.add_parser("models", help="every aircraft, vehicle, gun and ship model as a local 3DHeat model pack")
     mo.add_argument("--game", action="append", help="an IL-2 folder (repeatable)")
@@ -61,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     mo.add_argument("--domains", help="air,ground,sea (default: all)")
     mo.add_argument("--limit", type=int, help="at most this many units")
     mo.add_argument("--force", action="store_true", help="rebuild units that are up to date")
+    mo.add_argument("--no-textures", action="store_true", help="positions only: no images, UVs or colours")
     mo.add_argument("--levels", default=argparse.SUPPRESS, help="the 3DHeat levels folder (default: HEAT3D_LEVELS)")
     ca = sub.add_parser("catalog", help="the units of your install as <levels>/il2/catalog.json")
     ca.add_argument("--game", action="append", help="an IL-2 folder (repeatable)")
@@ -120,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
             frame = args.frame if (m.hini and m.hini.corners()) else "game"
             rec = build(m, dest, max_grid=args.max_grid, frame=frame,
                         origin=tuple(args.origin) if args.origin else None, water=not args.no_water, towns=not args.no_towns,
+                        textures=not args.no_textures,
                         log=lambda s: print(s, flush=True))
             tris = sum(p.get("triangles", p.get("cells", 0) * 2) for p in rec["parts"].values())
             print(f"ok {dest / (m.name + '.glb')} {tris} triangles ({rec['frame']['name']} frame)", flush=True)

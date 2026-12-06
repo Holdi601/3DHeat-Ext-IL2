@@ -6,7 +6,7 @@ nav_order: 4
 # Unit models: `models` and `catalog`
 
 ```text
-heat3d-il2-level models  [--levels FOLDER | -o PACK] [--units a,b] [--domains air,ground,sea] [--limit N] [--force] [--game FOLDER ...]
+heat3d-il2-level models  [--levels FOLDER | -o PACK] [--units a,b] [--domains air,ground,sea] [--limit N] [--force] [--no-textures] [--game FOLDER ...]
 heat3d-il2-level catalog [--levels FOLDER | -o FILE] [--list] [--game FOLDER ...]
 heat3d-il2-level --check [--json]
 ```
@@ -61,7 +61,21 @@ free disk space) and stops; `--check --json` says the same as one JSON object.
   raises on it);
 - `dm`: the hit regions, one per piece the game can shoot away (wing panels,
   control surfaces, engine cowling, fuselage sections), named by the piece;
-- `aerial`: a vehicle's radio aerials, drawn but left out of its size.
+- `aerial`: a vehicle's radio aerials, drawn but left out of its size;
+- its paint and materials (unit file version 2): each part is one glTF
+  primitive per material, with `TEXCOORD_0` and the material's colour under
+  each vertex in `COLOR_0` (for a far or untextured draw). A material's image
+  is the base colour (albedo) the game draws it with: the unit's own default
+  skin (camouflage and markings; `extras.kind` `paint`), its other textures and
+  the shared ones (`graphics/textures/common`), at most 1024 pixels a side and
+  about 3 MB of images per unit, each image once for all three levels. Glass
+  (`CanopyGlass`) is see-through (`alphaMode` `BLEND`, `kind` `glass`);
+  cut-out textures (`Transparent`, `SpecularTransparent` whose alpha has holes)
+  are `MASK`. A ground vehicle with a summer copy of its texture (`_su`) is
+  drawn in summer paint. A level made here by simplifying (one the game does
+  not have) keeps each material's colour but not its image. A texture that is
+  missing or cannot be read leaves its material in one colour, never black;
+  the hit regions (`dm`) stay positions only.
 
 ### Tanks you drive (Tank Crew)
 

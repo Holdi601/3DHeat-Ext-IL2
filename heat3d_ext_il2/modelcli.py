@@ -97,7 +97,7 @@ def cmd_models(args) -> int:
             entry = models.build_unit(
                 u, pack, e["key"], e["type"], [e["gameName"]] if e["gameName"] != u.unit else [],
                 {"displayName": e["gameName"], "names": e["aliases"], "class": e["class"], "nation": e["nation"],
-                 "folder": u.folder}, scripts=scripts)
+                 "folder": u.folder}, scripts=scripts, textured=not getattr(args, "no_textures", False))
             done += 1
             print(f"ok {u.folder}/{u.unit} {entry['file']} {'/'.join(map(str, entry['tris']))} triangles"
                   f"{' ' + ','.join(entry['parts']) if len(entry['parts']) > 1 else ''}", flush=True)

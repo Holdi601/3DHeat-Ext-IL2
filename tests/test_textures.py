@@ -1,0 +1,160 @@
+"""Base colours: DDS reading at the size asked for, a unit's materials and images in its pack file, and a map's ground
+colour from its tile map, all on built files (no game file)."""
+
+from __future__ import annotations
+
+import io
+import json
+import struct
+
+import numpy as np
+from PIL import Image
+
+import synth
+import synth_mgm
+from heat3d_ext_il2 import groundtex, models
+from heat3d_ext_il2.gtp import read_table
+from heat3d_ext_il2.level import build
+from heat3d_ext_il2.modelpack import UNIT_VERSION, Pack
+from heat3d_ext_il2.textures import Materials, TextureIndex, cut_out, decode_dds
+
+
+def dds(levels: list) -> bytes:
+    """An uncompressed 32-bit DDS of the given mip levels (RGBA uint8 arrays, largest first)."""
+    h, w = levels[0].shape[:2]
+    pf = struct.pack("<II4sI4I", 32, 0x41, b"\0\0\0\0", 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
+    head = struct.pack("<7I", 124, 0x2100F, h, w, w * 4, 0, len(levels)) + b"\0" * 44 + pf
+    head += struct.pack("<4I", 0x401008, 0, 0, 0) + b"\0" * 4
+    body = b"".join(np.ascontiguousarray(lv[..., [2, 1, 0, 3]]).tobytes() for lv in levels)
+    return b"DDS " + head + body
+
+
+def flat(size: int, rgba) -> np.ndarray:
+    return np.tile(np.array(rgba, np.uint8), (size, size, 1))
+
+
+def test_dds_read_at_its_mip_level_that_fits():
+    data = dds([flat(64, (255, 0, 0, 255)), flat(32, (0, 255, 0, 255)), flat(16, (0, 0, 255, 255))])
+    assert decode_dds(data, 64)[0, 0].tolist() == [255, 0, 0, 255]
+    small = decode_dds(data, 40)
+    assert small.shape == (32, 32, 4) and small[0, 0].tolist() == [0, 255, 0, 255]
+    assert decode_dds(data, 16)[0, 0].tolist() == [0, 0, 255, 255]
+
+
+def test_cut_out_alpha_versus_shine():
+    shine = flat(8, (90, 90, 90, 70))
+    holes = flat(8, (90, 90, 90, 255))
+    holes[:4, :, 3] = 0
+    assert not cut_out(shine) and cut_out(holes)
+
+
+def test_materials_resolve_the_units_own_texture_first_and_the_summer_copy(tmp_path):
+    files = {"/graphics/planes/test/textures/skin.dds": dds([flat(8, (200, 10, 10, 60))]),
+             "/graphics/textures/common/skin.dds": dds([flat(8, (10, 200, 10, 255))]),
+             "/graphics/vehicles/tank/textures/tank.dds": dds([flat(8, (250, 250, 250, 255))]),
+             "/graphics/vehicles/tank/textures/tank_su.dds": dds([flat(8, (40, 80, 30, 255))])}
+    (tmp_path / "Graphics1.gtp").write_bytes(synth.gtp(files))
+    idx = TextureIndex({e.name.strip("/"): e for e in read_table(tmp_path / "Graphics1.gtp")})
+    m = Materials("planes", "test", idx)
+    k = m.slot("Specular", ["Skin.tga", "normal.bmp"])
+    glass = m.slot("CanopyGlass", ["Missing_G.tga"])
+    assert m.slot("Specular", ["skin.tga"]) == k
+    got = m.resolve(k)
+    assert got.textured and got.image[0, 0, :3].tolist() == [200, 10, 10] and got.alpha == "OPAQUE"
+    assert not m.resolve(glass).textured and m.items[glass].kind == "glass"
+    t = Materials("vehicles", "tank", idx)
+    s = t.resolve(t.slot("Specular", ["tank.tga"]))
+    assert s.kind == "paint" and s.image[0, 0, :3].tolist() == [40, 80, 30]
+
+
+def _glb(path):
+    raw = path.read_bytes()
+    (n,) = struct.unpack_from("<I", raw, 12)
+    return json.loads(raw[20:20 + n])
+
+
+def test_a_unit_is_written_with_its_texture_uvs_and_colours(tmp_path):
+    files = {"/graphics/planes/test/test.mgm": synth_mgm.plane(), "/graphics/planes/test/test.txt": synth_mgm.plane_txt(),
+             "/graphics/planes/test/textures/skin.dds": dds([flat(16, (180, 160, 20, 90))])}
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "Planes.gtp").write_bytes(synth.gtp(files))
+    u = models.scan(tmp_path)["planes/test"]
+    pack = Pack(tmp_path / "pack", "il2", "test", "heat3d-ext-il2 test")
+    e = models.build_unit(u, pack, "Test 1", "fighter", [], {})
+    g = _glb(tmp_path / "pack" / e["file"])
+    assert g["asset"]["extras"]["version"] == UNIT_VERSION and e["unitVersion"] == UNIT_VERSION
+    assert len(g["images"]) == 1 and g["images"][0]["mimeType"] == "image/jpeg"
+    assert g["samplers"][0]["wrapS"] == 10497
+    mat = g["materials"][0]
+    assert mat["pbrMetallicRoughness"]["baseColorTexture"]["index"] == 0 and "alphaMode" not in mat
+    hull = next(n for n in g["nodes"] if n["name"] == "hull")
+    prim = g["meshes"][hull["mesh"]]["primitives"][0]
+    assert {"POSITION", "TEXCOORD_0", "COLOR_0"} <= set(prim["attributes"]) and prim["material"] == 0
+    col = g["accessors"][prim["attributes"]["COLOR_0"]]
+    assert col["componentType"] == 5121 and col["normalized"] and col["type"] == "VEC4"
+    # the hit regions stay positions only
+    dm = [n for n in g["nodes"] if n["name"].startswith("dm:") and "mesh" in n]
+    assert dm and all(set(g["meshes"][n["mesh"]]["primitives"][0]["attributes"]) == {"POSITION"} for n in dm)
+    # an install without the texture: the same parts, in a colour only
+    plain = Pack(tmp_path / "plain", "il2", "test", "heat3d-ext-il2 test")
+    e2 = models.build_unit(u, plain, "Test 1", "fighter", [], {}, textured=False)
+    assert e2["parts"] == e["parts"] and e2["tris"] == e["tris"]
+    assert "materials" not in _glb(tmp_path / "plain" / e2["file"])
+
+
+def _bmp(rgb: np.ndarray) -> bytes:
+    out = io.BytesIO()
+    Image.fromarray(rgb).save(out, format="BMP")
+    return out.getvalue()
+
+
+TINI = r'''texture_map="graphics\LANDSCAPE_X\texturemap.bmp"
+far_forest_color="graphics\LANDSCAPE_X\LandTexturesQuality\forest_color.dds"
+[textures_color]
+	Color="001 000 150","graphics\LANDSCAPE_X\LandTexturesQuality\a.dds"
+	Color="002 000 150","graphics\LANDSCAPE_X\LandTexturesQuality\b.dds"
+[end]
+'''
+
+
+def _ground_files():
+    keys = np.zeros((2, 3, 3), np.uint8)
+    keys[..., 2] = 150
+    keys[..., 0] = 1
+    keys[0, 2, 0] = 2  # the north-east tile is b
+    return {"/graphics/landscape_x/textures.tini": TINI.encode(),
+            "/graphics/landscape_x/texturemap.bmp": _bmp(keys),
+            "/graphics/landscape_x/landtexturesquality/a.dds": dds([flat(16, (40, 50, 20, 255))]),
+            "/graphics/landscape_x/landtexturesquality/b.dds": dds([flat(16, (60, 40, 30, 255))]),
+            "/graphics/landscape_x/landtexturesquality/forest_color.dds": dds([flat(4, (20, 30, 10, 255))])}
+
+
+def test_ground_image_from_the_tile_map(tmp_path):
+    (tmp_path / "Maps.gtp").write_bytes(synth.gtp(_ground_files()))
+    files = {e.name: e for e in read_table(tmp_path / "Maps.gtp")}
+    img, info = groundtex.ground_image(TINI, files, max_side=48)
+    k = info["tilePixels"]
+    assert info["tiles"] == [3, 2] and img.shape == (2 * k, 3 * k, 3) and info["missingTiles"] == 0
+    # row 0 is north, column 0 west; the tiles brightened as the game shows them
+    assert img[1, 1].tolist() == [80, 100, 40] and img[1, 2 * k + 1].tolist() == [120, 80, 60]
+    forest = synth.wtr(np.full((2, 2), 2, np.uint8))
+    dark, info2 = groundtex.ground_image(TINI, files, forest=forest, max_side=48)
+    assert "blocks" in info2["forest"] and dark.mean() < img.mean()
+
+
+def test_a_map_is_written_with_its_ground_colour(tmp_path):
+    import test_il2
+
+    src = test_il2._source(tmp_path)
+    extra = tmp_path / "Maps2.gtp"
+    extra.write_bytes(synth.gtp(_ground_files()))
+    files = {e.name: e for e in read_table(extra)}
+    src.tini, src.files = files["/graphics/landscape_x/textures.tini"], files
+    rec = build(src, tmp_path / "out", max_grid=40, log=lambda s: None)
+    assert rec["parts"]["ground"]["texture"]["tileTextures"] == 2
+    g = _glb(tmp_path / "out" / "landscape_x.glb")
+    ground = g["meshes"][0]["primitives"][0]
+    assert "TEXCOORD_0" in ground["attributes"] and g["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]
+    assert "baseColorTexture" not in g["materials"][1]["pbrMetallicRoughness"]  # the water keeps its colour
+    plain = build(src, tmp_path / "plain", max_grid=40, textures=False, log=lambda s: None)
+    assert "texture" not in plain["parts"]["ground"]

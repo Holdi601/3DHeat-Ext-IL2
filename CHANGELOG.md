@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0
+
+- `models`: every unit painted as in the game. Each part is written one primitive per material, with the
+  material's base-colour image (the unit's default skin with its camouflage and markings, its other textures
+  and the shared ones, read from the game's `.dds` at up to 1024 pixels), UVs and the material's colour under
+  each vertex (`COLOR_0`). Canopy glass is see-through (`BLEND`), cut-out textures are `MASK`; a ground vehicle
+  with a summer copy of its paint is drawn in summer paint. Unit files are version 2 (`unitVersion` in the
+  index): packs written by older versions are rebuilt by the next `models` run.
+- `extract`: the ground of every Great Battles map in its own colours: the game's 800 m ground tiles from its
+  tile map, with the forest blocks in the forest's colour, as one image of up to 4096 pixels over the
+  heightmap. `--no-textures` leaves it out. Korea's ground stays one colour (no readable tile map).
+- `models --no-textures`: positions only, as before.
+
 ## 0.7.0
 
 - `models`: every unit in the game's full detail. The finest level is the model the game draws up close
