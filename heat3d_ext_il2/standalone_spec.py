@@ -198,7 +198,7 @@ def _game(key: str, label: str, which: str, maps, subdir: str, content: bool) ->
     return GameSpec(
         key=key, label=label, find=_finder(which), subdir=subdir, build=_build, maps=maps, extract=_extract,
         existing_outputs=_existing,
-        output_version="0.2.0",
+        output_version="0.9.0",  # 0.9.0: ground colour on every map, unit files v3
         platforms=("windows-x64", "linux-x64"),
         **hooks,
     )

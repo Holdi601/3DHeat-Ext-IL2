@@ -14,6 +14,8 @@
   (`Color="001000150"`: Normandy, Rheinland, Stalingrad summer and winter, Velikie Luki) got none before. Snow
   maps are brightened less (their brightest 1 % stay at or below 250), so winter ground keeps its shading instead
   of turning plain white.
+- The app's `status` calls maps and model packs written before 0.9.0 outdated (its output version was still 0.2.0),
+  so the normal extract writes them again with the ground colour and the new unit files.
 
 ## 0.8.0
 
