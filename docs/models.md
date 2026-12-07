@@ -62,7 +62,7 @@ free disk space) and stops; `--check --json` says the same as one JSON object.
 - `dm`: the hit regions, one per piece the game can shoot away (wing panels,
   control surfaces, engine cowling, fuselage sections), named by the piece;
 - `aerial`: a vehicle's radio aerials, drawn but left out of its size;
-- its paint and materials (unit file version 2): each part is one glTF
+- its paint and materials (unit file version 3): each part is one glTF
   primitive per material, with `TEXCOORD_0` and the material's colour under
   each vertex in `COLOR_0` (for a far or untextured draw). A material's image
   is the base colour (albedo) the game draws it with: the unit's own default
@@ -76,6 +76,15 @@ free disk space) and stops; `--check --json` says the same as one JSON object.
   not have) keeps each material's colour but not its image. A texture that is
   missing or cannot be read leaves its material in one colour, never black;
   the hit regions (`dm`) stay positions only.
+- its surface maps, on the finest level (`lod0`) only: the material's normal
+  map (its `_B` texture: green flipped to glTF's +Y up, z rebuilt;
+  `normalTexture`) and a metal/roughness image whose roughness is 1 minus the
+  base colour's alpha (the game's shine; no metal, no occlusion:
+  `metallicRoughnessTexture`), at most 512 pixels and about 2 MB per unit;
+- its summer and winter looks: a ground vehicle drawn in its summer paint
+  (`_su`) carries its plain (winter) paint as a second look
+  (`KHR_materials_variants`: variants `summer`, the default, and `winter`, each
+  with `extras.env`; the index entry lists them as `variants`).
 
 ### Tanks you drive (Tank Crew)
 

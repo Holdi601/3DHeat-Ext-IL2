@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0
+
+- `models`: the finest level's materials carry the game's normal map (the `_B` texture: green flipped to glTF's
+  +Y up, z rebuilt, x from alpha when red is empty) and a metal/roughness image (roughness 1 minus the base
+  colour's alpha, the game's shine; no metal), at most 512 px and about 2 MB per unit, JPEG q 90; the coarse and
+  far levels reference none.
+- `models`: a ground vehicle drawn in its summer paint (`_su`) carries its plain (winter) paint as a second look:
+  glTF `KHR_materials_variants` with variants `summer` (default) and `winter` (`extras.env`), listed in the index
+  entry as `variants`; winter images within their own 3 MB.
+- Unit files are version 3: packs written by older versions are rebuilt by the next `models` run.
+
 ## 0.8.0
 
 - `models`: every unit painted as in the game. Each part is written one primitive per material, with the

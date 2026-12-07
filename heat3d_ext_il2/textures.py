@@ -15,6 +15,11 @@ Worked out from the files themselves; no game code was read or disassembled.
   alpha is a cut-out (both clear and solid pixels); other shaders' alpha is shine, the surface opaque.
 - A ground vehicle's texture with a summer copy beside it (`t34-76-43.dds` and `t34-76-43_su.dds`: the plain one is
   its winter paint) is drawn in the summer one, the look of most maps.
+- The second texture is the normal map (`Bf109G6_B.tga`; `normal.bmp` none): red x, green y pointing down (DirectX
+  style, checked on the game's maps: their normals are curl-free with green flipped), written +Y up as glTF has it,
+  z rebuilt (a map with an empty red keeps x in alpha). The base colour's alpha (its shine, 0 matte) gives the
+  roughness (1 - shine); the game has no metal maps. Read for the finest level only (`maps`), at most MAP_SIDE.
+- A ground vehicle drawn in its summer copy keeps the plain one as its `winter` look (`winter_image`).
 - Vertices carry their base-colour UV after position and normal (byte 24 of every rigid vertex layout); a skinned
   vertex (116 bytes: bone weights first) at byte 76.
 
@@ -36,6 +41,10 @@ from .gtp import Entry, read_table
 #: Longest side of a model image (the contract's lod0 limit) and the most image bytes one unit should carry.
 MODEL_IMAGE_SIDE = 1024
 UNIT_IMAGE_BUDGET = 3_000_000
+#: Normal and metal/roughness images: longest side and bytes per unit (finest level only), JPEG quality.
+MAP_SIDE = 512
+UNIT_MAP_BUDGET = 2_000_000
+MAP_QUALITY = 90
 JPEG_QUALITY = 85
 
 #: Shader -> (alpha mode, kind). Shaders not named here are opaque paint or metal.
@@ -198,6 +207,8 @@ class Material:
     colour: tuple = (0.5, 0.5, 0.5)  # linear RGB, the image's average
     opacity: float = 1.0
     failed: str = ""
+    bump: str = ""  # the normal map's texture name ('' none)
+    winter: Entry | None = None  # the plain texture beside a summer copy the material is drawn in
 
     @property
     def textured(self) -> bool:
@@ -218,14 +229,15 @@ class Materials:
 
     def slot(self, shader: str, textures: list) -> int:
         tex = next((t for t in textures[:1] if stem(t) not in BLANK), "")
-        key = (shader.lower(), stem(tex))
+        bump = next((t for t in textures[1:2] if stem(t) not in BLANK), "")
+        key = (shader.lower(), stem(tex), stem(bump))
         k = self.keys.get(key)
         if k is None:
             alpha, kind = SHADERS.get(key[0], ("OPAQUE", None))
             if kind is None and key[1] and key[1] == self.unit.lstrip("_"):
                 # the unit's own texture: its camouflage and markings
                 kind = "paint"
-            self.items.append(Material(shader, tex, alpha, kind))
+            self.items.append(Material(shader, tex, alpha, kind, bump=bump))
             k = self.keys[key] = len(self.items) - 1
         return k
 
@@ -241,6 +253,8 @@ class Materials:
                 base = self.index.find(m.texture, self.folder, self.unit, near_only=True)
                 if base is not None:
                     e = self.index.by_path.get(base.name.strip("/")[:-4] + "_su.dds")
+                    if e is not None:
+                        m.winter = base
             e = e or self.index.find(m.texture, self.folder, self.unit)
         if e is None:
             m.failed = "not found"
@@ -265,6 +279,63 @@ class Materials:
         return m
 
 
+    def winter_image(self, k: int, side: int = MODEL_IMAGE_SIDE) -> np.ndarray | None:
+        """The material's winter look (the plain texture beside the summer copy it is drawn in), or None."""
+        m = self.resolve(k, side)
+        if m.winter is None or m.image is None:
+            return None
+        key = ("winter", m.winter.name)
+        if key not in self.images:
+            try:
+                self.images[key] = decode_dds(m.winter.read(), side)
+            except Exception as err:  # noqa: BLE001 - no winter look then
+                self.errors.append(f"{m.winter.name}: {err}")
+                self.images[key] = None
+        return self.images[key]
+
+    def maps(self, k: int, side: int = MAP_SIDE) -> tuple[np.ndarray | None, np.ndarray | None]:
+        """(normal map RGB, metal/roughness RGB) of a textured opaque material, each None when it has none."""
+        m = self.resolve(k)
+        if m.image is None or m.alpha != "OPAQUE" or m.kind in ("glass", "emissive"):
+            return None, None
+        normal = None
+        e = self.index.find(m.bump, self.folder, self.unit) if (self.index is not None and m.bump) else None
+        if e is not None:
+            key = ("normal", e.name, side)
+            if key not in self.images:
+                try:
+                    self.images[key] = normal_rgb(decode_dds(e.read(), side))
+                except Exception as err:  # noqa: BLE001 - no normal map then
+                    self.errors.append(f"{e.name}: {err}")
+                    self.images[key] = None
+            normal = self.images[key]
+        a = m.image[..., 3]
+        mr = None
+        if int(a.min()) < 255:  # a texture without alpha has no shine map: the factors stand
+            from PIL import Image
+
+            if max(a.shape) > side:
+                s = side / max(a.shape)
+                a = np.asarray(Image.fromarray(np.ascontiguousarray(a)).resize(
+                    (max(1, round(a.shape[1] * s)), max(1, round(a.shape[0] * s))), Image.BILINEAR))
+            mr = np.stack([np.full(a.shape, 255, np.uint8), (255 - a).astype(np.uint8), np.zeros(a.shape, np.uint8)], -1)
+        return normal, mr
+
+
+def normal_rgb(img: np.ndarray) -> np.ndarray:
+    """A `_B` map (RGBA as decoded: x red or, when red is empty, alpha; y green pointing down) as a glTF normal map,
+    RGB uint8, +Y up, z rebuilt."""
+    r = img[..., 0].astype(np.int16)
+    xa = int(r.max()) - int(r.min()) <= 4 and abs(float(r.mean()) - 128) > 32
+    x = (img[..., 3] if xa else img[..., 0]).astype(np.float32) / 127.5 - 1
+    y = 1 - img[..., 1].astype(np.float32) / 127.5
+    q = x * x + y * y
+    k = np.where(q > 1, 1 / np.sqrt(np.maximum(q, 1e-12)), 1.0)
+    x, y = x * k, y * k
+    z = np.sqrt(np.clip(1 - x * x - y * y, 0, 1))
+    return np.clip(np.round((np.stack([x, y, z], -1) + 1) * 127.5), 0, 255).astype(np.uint8)
+
+
 def cut_out(image: np.ndarray) -> bool:
     """Whether an image's alpha cuts shapes out (a share of clear and of solid pixels) rather than holding shine."""
     a = image[..., 3]
@@ -284,15 +355,15 @@ def sample_colours(image: np.ndarray, uv: np.ndarray, size: int = 32) -> np.ndar
     return lin[v, u]
 
 
-def encode(image: np.ndarray, alpha: str) -> tuple[bytes, str]:
-    """An image as the contract writes it: JPEG (q 85) when opaque, PNG when its alpha is used."""
+def encode(image: np.ndarray, alpha: str, quality: int = JPEG_QUALITY) -> tuple[bytes, str]:
+    """An image as the contract writes it: JPEG (q 85, maps q 90) when opaque, PNG when its alpha is used."""
     from PIL import Image
 
     out = io.BytesIO()
     if alpha in ("MASK", "BLEND"):
         Image.fromarray(np.ascontiguousarray(image, np.uint8), "RGBA").save(out, format="PNG", optimize=True)
         return out.getvalue(), "image/png"
-    Image.fromarray(np.ascontiguousarray(image[..., :3], np.uint8)).save(out, format="JPEG", quality=JPEG_QUALITY,
+    Image.fromarray(np.ascontiguousarray(image[..., :3], np.uint8)).save(out, format="JPEG", quality=quality,
                                                                          subsampling=0)
     return out.getvalue(), "image/jpeg"
 
@@ -313,4 +384,5 @@ def glass_image(image: np.ndarray) -> np.ndarray:
 
 
 __all__ = ["DdsError", "Material", "Materials", "TextureIndex", "decode_dds", "encode", "glass_image", "halve",
-           "index_for", "sample_colours", "srgb_to_linear", "stem", "MODEL_IMAGE_SIDE", "UNIT_IMAGE_BUDGET"]
+           "index_for", "normal_rgb", "sample_colours", "srgb_to_linear", "stem", "MAP_SIDE", "MODEL_IMAGE_SIDE",
+           "UNIT_IMAGE_BUDGET", "UNIT_MAP_BUDGET"]

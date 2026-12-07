@@ -151,7 +151,8 @@ its own model at its true size, with turning propellers, landing gear that
 folds away in flight and a tank's turret and gun following the data. Up close
 it is the game's own full model, not simplified (with a bomber's gunner
 stations); farther away the game's own coarser models. Each is painted as in the
-game: its default skin and the other textures it is drawn with, glass see-through. The
+game: its default skin and the other textures it is drawn with, glass see-through, with the
+game's normal maps and shine up close, and a ground vehicle's winter paint as a second look. The
 tanks you drive (Tank Crew) come with their armour plates (thickness in mm)
 and modules (ammunition, fuel, engine, transmission...) for the viewer's hit
 analysis.

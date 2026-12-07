@@ -15,8 +15,8 @@ import synth_mgm
 from heat3d_ext_il2 import groundtex, models
 from heat3d_ext_il2.gtp import read_table
 from heat3d_ext_il2.level import build
-from heat3d_ext_il2.modelpack import UNIT_VERSION, Pack
-from heat3d_ext_il2.textures import Materials, TextureIndex, cut_out, decode_dds
+from heat3d_ext_il2.modelpack import UNIT_VERSION, Pack, write_unit_glb
+from heat3d_ext_il2.textures import Materials, TextureIndex, cut_out, decode_dds, normal_rgb
 
 
 def dds(levels: list) -> bytes:
@@ -83,7 +83,8 @@ def test_a_unit_is_written_with_its_texture_uvs_and_colours(tmp_path):
     e = models.build_unit(u, pack, "Test 1", "fighter", [], {})
     g = _glb(tmp_path / "pack" / e["file"])
     assert g["asset"]["extras"]["version"] == UNIT_VERSION and e["unitVersion"] == UNIT_VERSION
-    assert len(g["images"]) == 1 and g["images"][0]["mimeType"] == "image/jpeg"
+    # the base colour, and on lod0 the metal/roughness from its alpha (shine 90: roughness 1 - 90/255)
+    assert len(g["images"]) == 2 and all(i["mimeType"] == "image/jpeg" for i in g["images"])
     assert g["samplers"][0]["wrapS"] == 10497
     mat = g["materials"][0]
     assert mat["pbrMetallicRoughness"]["baseColorTexture"]["index"] == 0 and "alphaMode" not in mat
@@ -158,3 +159,62 @@ def test_a_map_is_written_with_its_ground_colour(tmp_path):
     assert "baseColorTexture" not in g["materials"][1]["pbrMetallicRoughness"]  # the water keeps its colour
     plain = build(src, tmp_path / "plain", max_grid=40, textures=False, log=lambda s: None)
     assert "texture" not in plain["parts"]["ground"]
+
+
+# ---- normal and metal/roughness maps, summer and winter looks --------------------------------------------------------
+def test_bump_map_green_flipped_and_alpha_layouts():
+    n = normal_rgb(flat(2, (128, 60, 250, 255))).astype(np.float32) / 127.5 - 1
+    assert abs(n[0, 0, 0]) < 0.01 and abs(n[0, 0, 1] - (1 - 60 / 127.5)) < 0.01  # green points down in the game's map
+    assert abs(np.linalg.norm(n[0, 0]) - 1) < 0.02
+    ag = normal_rgb(flat(2, (0, 128, 0, 200))).astype(np.float32) / 127.5 - 1  # red empty: x in alpha
+    assert abs(ag[0, 0, 0] - (200 / 127.5 - 1)) < 0.01
+
+
+def _install(tmp_path):
+    files = {"/graphics/vehicles/tank/textures/tank.dds": dds([flat(16, (250, 250, 250, 40))]),
+             "/graphics/vehicles/tank/textures/tank_su.dds": dds([flat(16, (40, 80, 30, 40))]),
+             "/graphics/vehicles/tank/textures/tank_b.dds": dds([flat(16, (128, 60, 250, 255))]),
+             "/graphics/vehicles/tank/textures/plain.dds": dds([flat(16, (90, 90, 90, 255))])}
+    (tmp_path / "Graphics1.gtp").write_bytes(synth.gtp(files))
+    return TextureIndex({e.name.strip("/"): e for e in read_table(tmp_path / "Graphics1.gtp")})
+
+
+def test_material_maps_and_winter_look(tmp_path):
+    t = Materials("vehicles", "tank", _install(tmp_path))
+    k = t.slot("BumpChrome", ["tank.tga", "Tank_B.tga"])
+    flat_k = t.slot("Specular", ["plain.tga", "normal.bmp"])
+    normal, mr = t.maps(k)
+    assert normal is not None and normal.shape[2] == 3 and normal[0, 0, 1] > 128  # flipped to +Y up
+    assert mr[0, 0].tolist() == [255, 255 - 40, 0]  # no occlusion, roughness 1 - shine, no metal
+    assert t.maps(flat_k) == (None, None)  # no bump map, and no shine (alpha all 255): the factors stand
+    assert t.items[k].winter is not None and t.winter_image(k)[0, 0, :3].tolist() == [250, 250, 250]
+    assert t.resolve(k).image[0, 0, :3].tolist() == [40, 80, 30]  # drawn in summer
+
+
+def test_unit_file_maps_on_lod0_and_summer_winter_variants(tmp_path):
+    t = Materials("vehicles", "tank", _install(tmp_path))
+    k = t.slot("BumpChrome", ["tank.tga", "tank_b.tga"])
+    v = np.array([[0, 0, 0, 0, 0, k], [1, 0, 0, 1, 0, k], [0, 1, 0, 0, 1, k]], np.float64)
+    f = np.array([[0, 1, 2]])
+    root = {"unit": "tank"}
+    write_unit_glb(tmp_path / "t.glb", [{"hull": (v, f)}] * 3, {}, {}, root, {"version": UNIT_VERSION}, None, t)
+    g = _glb(tmp_path / "t.glb")
+    assert g["extensionsUsed"] == ["KHR_materials_variants"]
+    names = [x["name"] for x in g["extensions"]["KHR_materials_variants"]["variants"]]
+    assert names == ["summer", "winter"] and g["extensions"]["KHR_materials_variants"]["variants"][0]["extras"]["default"]
+    assert root["variants"][1] == {"name": "winter", "env": "winter"}
+    lods = {n["name"]: n for n in g["nodes"] if n["name"].startswith("lod")}
+
+    def prim(lod):
+        return g["meshes"][g["nodes"][lods[lod]["children"][0]]["mesh"]]["primitives"][0]
+
+    near, far = prim("lod0"), prim("lod2")
+    m0 = g["materials"][near["material"]]
+    assert "normalTexture" in m0 and "metallicRoughnessTexture" in m0["pbrMetallicRoughness"]
+    assert "normalTexture" not in g["materials"][far["material"]]
+    maps = near["extensions"]["KHR_materials_variants"]["mappings"]
+    assert maps[0] == {"material": near["material"], "variants": [0]} and maps[1]["variants"] == [1]
+    winter = g["materials"][maps[1]["material"]]
+    assert winter["pbrMetallicRoughness"]["baseColorTexture"]["index"] != m0["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    assert winter["normalTexture"] == m0["normalTexture"]  # the same surface, another paint
+    assert "extensions" in far  # the far levels switch paint too

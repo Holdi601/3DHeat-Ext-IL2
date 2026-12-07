@@ -31,9 +31,13 @@ from pathlib import Path
 import numpy as np
 
 PACK_FORMAT = "3dheat-model-pack"
-#: A unit file's own version (asset.extras.version): 2 = per-material primitives with base-colour textures, UVs and
-#: material colours (COLOR_0); 1 = positions only.
-UNIT_VERSION = 2
+#: A unit file's own version (asset.extras.version): 3 = lod0 normal and metal/roughness maps, summer/winter
+#: looks as KHR_materials_variants; 2 = per-material primitives with base-colour textures, UVs and material colours
+#: (COLOR_0); 1 = positions only.
+UNIT_VERSION = 3
+#: A ground vehicle's two looks (KHR_materials_variants): the summer paint it is drawn in, and its winter paint.
+VARIANTS = [{"name": "summer", "extras": {"default": True, "label": "Summer", "env": "summer", "source": "location"}},
+            {"name": "winter", "extras": {"label": "Winter", "env": "winter", "source": "location"}}]
 CATALOG_FORMAT = "3dheat-catalog"
 PARTS = ("hull", "aerial", "gear", "turret", "gun", "rotor")
 #: Triangles of a level the game does not have, made by simplifying the level before it (coarse, far), by domain.
@@ -346,7 +350,9 @@ def part_extras(part: str, pivots: dict, joints: dict) -> dict | None:
 class _Looks:
     """A unit's glTF materials, textures and images from its `textures.Materials`, made as the parts use them: each
     material once, each image once (shared by every level), the images shrunk until the unit stays within
-    `UNIT_IMAGE_BUDGET`."""
+    `UNIT_IMAGE_BUDGET`. The finest level's materials also carry their normal and metal/roughness images
+    (`UNIT_MAP_BUDGET`); a material with a winter look gets a second material for it (`VARIANTS`), its images
+    within another UNIT_IMAGE_BUDGET."""
 
     NONE = -100000  # a slot at or below it: no material information (grey)
 
@@ -360,11 +366,16 @@ class _Looks:
         self.images: list[dict] = []
         self.by_key: dict = {}
         self.tex_of: dict = {}
+        self.variants = False  # a primitive maps a winter look
         used = set()
-        for lod in lods:
+        used0 = set()
+        for i, lod in enumerate(lods):
             for v, f in lod.values():
                 if v.shape[1] > 3 and len(f):
-                    used.update(int(round(x)) for x in np.unique(v[np.asarray(f)[:, 0], 5]))
+                    got = {int(round(x)) for x in np.unique(v[np.asarray(f)[:, 0], 5])}
+                    used.update(got)
+                    if i == 0:
+                        used0.update(got)
         self.pixels: dict = {}  # (entry name, alpha) -> rgba, shrunk to the budget
         for k in sorted(used):
             base = k if k >= 0 else -k - 1
@@ -375,20 +386,60 @@ class _Looks:
                 key = (m.entry.name, m.alpha)
                 if key not in self.pixels:
                     self.pixels[key] = tx.glass_image(m.image) if m.alpha == "BLEND" else m.image
-        self.encoded: dict = {}
-        for key, img in self.pixels.items():
-            self.encoded[key] = tx.encode(img, key[1])
-        while sum(len(b) for b, _ in self.encoded.values()) > tx.UNIT_IMAGE_BUDGET:
-            key = max(self.encoded, key=lambda x: len(self.encoded[x][0]))
-            if max(self.pixels[key].shape[:2]) <= 128:
-                break
-            self.pixels[key] = tx.halve(self.pixels[key])
-            self.encoded[key] = tx.encode(self.pixels[key], key[1])
+        self.encoded = self._fit(self.pixels, tx.UNIT_IMAGE_BUDGET)
+        # the winter looks: their own images, their own budget
+        winter: dict = {}
+        for k in sorted(used):
+            if (0 <= k < len(mats.items) and mats.resolve(k).textured and mats.items[k].winter is not None
+                    and mats.items[k].alpha == "OPAQUE"):
+                img = mats.winter_image(k)
+                if img is not None:
+                    winter[("winter", mats.items[k].winter.name)] = img
+        self.encoded.update(self._fit(winter, tx.UNIT_IMAGE_BUDGET))
+        # the finest level's maps
+        self.maps_of: dict = {}  # slot -> (normal key or None, metal/roughness key or None)
+        maps: dict = {}
+        for k in sorted(used0):
+            if 0 <= k < len(mats.items) and mats.resolve(k).textured:
+                normal, mr = mats.maps(k)
+                nk = ("normal", mats.items[k].bump.lower()) if normal is not None else None
+                mk = ("mr", mats.items[k].entry.name) if mr is not None else None
+                for key, img in ((nk, normal), (mk, mr)):
+                    if key is not None:
+                        maps.setdefault(key, img)
+                if nk or mk:
+                    self.maps_of[k] = (nk, mk)
+        self.encoded.update(self._fit(maps, tx.UNIT_MAP_BUDGET, tx.MAP_QUALITY))
 
-    def material(self, k: int, b: "_Bin") -> tuple[int, bool, "object"]:
-        """glTF material index for slot `k`, whether it draws a texture, and the Material (or None)."""
-        if k in self.by_key:
-            return self.by_key[k]
+    def _fit(self, pixels: dict, budget: int, quality: int | None = None) -> dict:
+        """Encodes images (key[1] their alpha mode; maps opaque), halving the largest until they fit `budget`."""
+        pixels = dict(pixels)
+        alpha = lambda key: key[1] if key[0] not in ("normal", "mr", "winter") else "OPAQUE"  # noqa: E731
+        q = quality or self.tx.JPEG_QUALITY
+        enc = {key: self.tx.encode(img, alpha(key), q) for key, img in pixels.items()}
+        while sum(len(b) for b, _ in enc.values()) > budget:
+            key = max(enc, key=lambda x: len(enc[x][0]))
+            if max(pixels[key].shape[:2]) <= 128:
+                break
+            pixels[key] = self.tx.halve(pixels[key])
+            enc[key] = self.tx.encode(pixels[key], alpha(key), q)
+        return enc
+
+    def _texture(self, key, b: "_Bin") -> int:
+        if key not in self.tex_of:
+            data, mime = self.encoded[key]
+            self.images.append({"bufferView": b.add(data, None), "mimeType": mime})
+            self.textures.append({"source": len(self.images) - 1, "sampler": 0})
+            self.tex_of[key] = len(self.textures) - 1
+        return self.tex_of[key]
+
+    def material(self, k: int, b: "_Bin", maps: bool = False, winter: bool = False) -> tuple[int, bool, "object"]:
+        """glTF material index for slot `k`, whether it draws a texture, and the Material (or None); `maps`: with its
+        normal and metal/roughness images (the finest level), `winter`: its winter look."""
+        maps = bool(maps and k in self.maps_of)
+        ck = (k, maps, winter)
+        if ck in self.by_key:
+            return self.by_key[ck]
         base = k if k >= 0 else -k - 1
         m = self.mats.resolve(base) if (k > self.NONE and base < len(self.mats.items)) else None
         textured = bool(m is not None and m.textured and k >= 0)
@@ -403,14 +454,17 @@ class _Looks:
         pbr: dict = {"metallicFactor": 0.0, "roughnessFactor": 1.0}
         mat: dict = {"name": name, "pbrMetallicRoughness": pbr}
         if textured:
-            key = (m.entry.name, m.alpha)
-            if key not in self.tex_of:
-                data, mime = self.encoded[key]
-                self.images.append({"bufferView": b.add(data, None), "mimeType": mime})
-                self.textures.append({"source": len(self.images) - 1, "sampler": 0})
-                self.tex_of[key] = len(self.textures) - 1
+            key = ("winter", m.winter.name) if winter else (m.entry.name, m.alpha)
             pbr["baseColorFactor"] = [1.0, 1.0, 1.0, 1.0]
-            pbr["baseColorTexture"] = {"index": self.tex_of[key]}
+            pbr["baseColorTexture"] = {"index": self._texture(key, b)}
+            if winter:
+                name += ":winter"
+            if maps:
+                nk, mk = self.maps_of[k]
+                if nk is not None:
+                    mat["normalTexture"] = {"index": self._texture(nk, b), "texCoord": 0, "scale": 1.0}
+                if mk is not None:
+                    pbr["metallicRoughnessTexture"] = {"index": self._texture(mk, b)}
         else:
             pbr["baseColorFactor"] = [round(float(c), 4) for c in colour] + [round(float(opacity), 3)]
         if alpha == "MASK" and textured:
@@ -419,11 +473,15 @@ class _Looks:
             mat.update(alphaMode="BLEND", doubleSided=True)
         if kind:
             mat["extras"] = {"kind": kind}
+        mat["name"] = name
         self.materials.append(mat)
-        self.by_key[k] = (len(self.materials) - 1, textured, m)
-        return self.by_key[k]
+        self.by_key[ck] = (len(self.materials) - 1, textured, m)
+        return self.by_key[ck]
 
-    def primitives(self, b: "_Bin", v: np.ndarray, f: np.ndarray) -> dict:
+    def has_winter(self, m) -> bool:
+        return bool(m is not None and m.textured and m.winter is not None and ("winter", m.winter.name) in self.encoded)
+
+    def primitives(self, b: "_Bin", v: np.ndarray, f: np.ndarray, maps: bool = False) -> dict:
         """A part as one primitive per material, the largest first (a reader of primitives[0] alone still gets the
         bulk of it): POSITION, TEXCOORD_0 where textured, COLOR_0 (the material's colour under each vertex)."""
         f = np.asarray(f, np.int64)
@@ -434,7 +492,7 @@ class _Looks:
             fs = f[slot == k]
             used, inv = np.unique(fs, return_inverse=True)
             vv = v[used]
-            mi, textured, m = self.material(int(k), b)
+            mi, textured, m = self.material(int(k), b, maps)
             prim = b.prim(vv[:, :3], inv.reshape(-1, 3))
             if textured:
                 uv = np.ascontiguousarray(vv[:, 3:5], np.float32)
@@ -447,6 +505,11 @@ class _Looks:
             col = np.c_[np.clip(np.round(rgb * 255), 0, 255), np.full(len(vv), round(255 * a))].astype(np.uint8)
             prim["attributes"]["COLOR_0"] = b.attr(col.tobytes(), len(vv), "VEC4", 5121, normalized=True)
             prim["material"] = mi
+            if textured and int(k) >= 0 and self.has_winter(m):
+                wi = self.material(int(k), b, maps, winter=True)[0]
+                prim["extensions"] = {"KHR_materials_variants": {"mappings": [{"material": mi, "variants": [0]},
+                                                                             {"material": wi, "variants": [1]}]}}
+                self.variants = True
             prims.append(prim)
         return {"primitives": prims}
 
@@ -460,11 +523,11 @@ def write_unit_glb(path: Path, lods: list[dict], pivots: dict, joints: dict, met
     nodes: list[dict] = [{"name": "unit", "children": [], "extras": meta}]
     looks = _Looks(materials, lods) if materials is not None else None
 
-    def node(name: str, parent: int, v=None, f=None, extras=None) -> int:
+    def node(name: str, parent: int, v=None, f=None, extras=None, maps: bool = False) -> int:
         n: dict = {"name": name}
         if v is not None and len(f):
             if looks is not None and v.shape[1] > 3:
-                meshes.append(looks.primitives(b, v, f))
+                meshes.append(looks.primitives(b, v, f, maps))
             else:
                 meshes.append(b.mesh(v[:, :3], f))
             n["mesh"] = len(meshes) - 1
@@ -480,7 +543,7 @@ def write_unit_glb(path: Path, lods: list[dict], pivots: dict, joints: dict, met
             v, f = lod[part]
             if not len(f):
                 continue
-            node(part, li, v, f, part_extras(part, pivots, joints))
+            node(part, li, v, f, part_extras(part, pivots, joints), maps=k == 0)
     if dm:
         di = node("dm", 0)
         for name, v, f, ex in dm:
@@ -496,6 +559,11 @@ def write_unit_glb(path: Path, lods: list[dict], pivots: dict, joints: dict, met
             gltf["images"] = looks.images
             gltf["textures"] = looks.textures
             gltf["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
+        if looks.variants:
+            gltf["extensionsUsed"] = ["KHR_materials_variants"]
+            gltf["extensions"] = {"KHR_materials_variants": {"variants": VARIANTS}}
+            meta["variants"] = [{"name": x["name"], "env": x["extras"]["env"], **({"default": True} if x["extras"].get("default") else {})}
+                                for x in VARIANTS]
     js = json.dumps(gltf, separators=(",", ":")).encode()
     js += b" " * ((-len(js)) % 4)
     binb = b"".join(b.chunks)
@@ -567,12 +635,13 @@ class Pack:
             meta["gear"] = "retract"
         if extra:
             meta.update(extra)
-        size = write_unit_glb(self.folder / fname, lods, pivots, joints, {"unit": unit, **meta},
+        root = {"unit": unit, **meta}
+        size = write_unit_glb(self.folder / fname, lods, pivots, joints, root,
                               {"source": self.index["source"], "version": UNIT_VERSION, "game": self.index["game"],
                                "gameBuild": self.index["gameBuild"], "unit": unit, "scale": 1}, dm, materials)
         self.bytes += size
         entry = {**meta, "file": fname, "aliases": sorted(set(aliases or [])), "fingerprint": fingerprint,
-                 "unitVersion": UNIT_VERSION,
+                 "unitVersion": UNIT_VERSION, **({"variants": root["variants"]} if "variants" in root else {}),
                  "gameBuild": self.index["gameBuild"], "source": self.index["source"],
                  "sha256": hashlib.sha256((self.folder / fname).read_bytes()).hexdigest(), "bytes": size}
         # `name` is the real vehicle's name (what other games' units are matched on), `names` further names.
