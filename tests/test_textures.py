@@ -143,6 +143,23 @@ def test_ground_image_from_the_tile_map(tmp_path):
     assert "blocks" in info2["forest"] and dark.mean() < img.mean()
 
 
+def test_ground_colour_keys_written_as_nine_digits():
+    # some maps write the key without spaces ("001000150"), and indented or not
+    spec = groundtex.parse(TINI.replace('"001 000 150"', '"001000150"').replace('	Color="002 000 150"',
+                                                                                 'Color="002100250"'))
+    assert spec["colors"] == {(1, 0, 150): "/graphics/landscape_x/landtexturesquality/a.dds",
+                              (2, 100, 250): "/graphics/landscape_x/landtexturesquality/b.dds"}
+
+
+def test_snow_is_brightened_less_and_keeps_its_shading():
+    summer = np.full((40, 40, 3), (60, 55, 30), np.uint8)
+    assert groundtex.brighten_gain(summer) == groundtex.BRIGHTEN
+    snow = np.full((40, 40, 3), (170, 168, 160), np.uint8)
+    snow[:20] = (150, 148, 140)
+    g = groundtex.brighten_gain(snow)
+    assert g < groundtex.BRIGHTEN and 170 * g <= groundtex.BRIGHT_TOP + 0.5 and 150 * g < 170 * g < 255
+
+
 def test_a_map_is_written_with_its_ground_colour(tmp_path):
     import test_il2
 

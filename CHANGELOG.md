@@ -10,6 +10,10 @@
   glTF `KHR_materials_variants` with variants `summer` (default) and `winter` (`extras.env`), listed in the index
   entry as `variants`; winter images within their own 3 MB.
 - Unit files are version 3: packs written by older versions are rebuilt by the next `models` run.
+- `extract`: the ground colour on every Great Battles map: maps whose tile list writes the key as nine digits
+  (`Color="001000150"`: Normandy, Rheinland, Stalingrad summer and winter, Velikie Luki) got none before. Snow
+  maps are brightened less (their brightest 1 % stay at or below 250), so winter ground keeps its shading instead
+  of turning plain white.
 
 ## 0.8.0
 

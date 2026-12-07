@@ -17,7 +17,8 @@ A map's `textures.tini` names:
 forest covers (a full block wholly, a part-covered one by `PARTIAL_FOREST`, softened across block edges), and returns
 one RGB image of at most `MAX_SIDE` pixels a side. The tiles are stored at about half the brightness the game shows
 its ground in (a summer tile averages near 57, 57, 28 of 255; the game's ground shader brightens them with its detail
-texture): the image is brightened by `BRIGHTEN` so its colours read as the game's do.
+texture): the image is brightened by `BRIGHTEN` so its colours read as the game's do, less on a snow map whose
+tiles are already bright (its brightest 1 % stay at or below 250, so the snow is not drawn plain white).
 """
 
 from __future__ import annotations
@@ -33,9 +34,14 @@ MAX_SIDE = 4096
 #: Pixels a tile is drawn with, at most (a small map's tiles are not blown up past this).
 MAX_TILE_PX = 64
 BRIGHTEN = 2.0
+#: A winter map is brightened less: its brightest 1 % of pixels stay at or below 250 (snow keeps its shading).
+BRIGHT_SHARE = 1.0
+BRIGHT_TOP = 250.0
 #: How much of a 400 m block forest_map.wtr marks as partly forest is drawn in the forest's colour.
 PARTIAL_FOREST = 0.25
-_COLOR = re.compile(r'^\s*Color\s*=\s*"\s*(\d+)\s+(\d+)\s+(\d+)\s*"\s*,\s*"([^"]+)"', re.I | re.M)
+#: `Color="R G B","<tile>.dds"`; some maps write the key as nine digits with no spaces (`Color="001000150",...`).
+_COLOR = re.compile(r'^\s*Color\s*=\s*"\s*(?:(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})|(\d{3})(\d{3})(\d{3}))\s*"\s*,\s*"([^"]+)"',
+                    re.I | re.M)
 _ORIENT = re.compile(r"^\s*Orient\s*=\s*(-?\d+)\s*,\s*(\d+)", re.I | re.M)
 
 
@@ -66,7 +72,7 @@ def parse(text: str) -> dict:
         "texture_map": _value(text, "texture_map"),
         "orientation_map": _value(text, "orientation_map"),
         "forest_color": _value(text, "far_forest_color"),
-        "colors": {(int(r), int(g), int(b)): _path(p) for r, g, b, p in _COLOR.findall(text)},
+        "colors": {tuple(int(v) for v in (m[:3] if m[0] else m[3:6])): _path(m[6]) for m in _COLOR.findall(text)},
         "orient": {int(v): int(d) for d, v in _ORIENT.findall(text)},
     }
 
@@ -126,9 +132,17 @@ def ground_image(tini_text: str, files: dict, forest: bytes | None = None, max_s
             info["forest"] = cover
         except Exception as err:  # noqa: BLE001 - the forest's colour is a bonus over the ground's
             info["forest"] = f"not read ({type(err).__name__}: {err})"
-    img = (img.astype(np.float32) * BRIGHTEN).clip(0, 255).astype(np.uint8)
-    info["brightened"] = BRIGHTEN
+    gain = brighten_gain(img)
+    img = (img.astype(np.float32) * gain).clip(0, 255).astype(np.uint8)
+    info["brightened"] = gain
     return img, info
+
+
+def brighten_gain(img: np.ndarray) -> float:
+    """`BRIGHTEN`, lowered where it would turn the map white: a snow map's tiles are already bright, so its
+    brightest `BRIGHT_SHARE` keep below `BRIGHT_TOP`."""
+    top = float(np.percentile(img[::4, ::4].max(-1), 100 - BRIGHT_SHARE)) if img.size else 0.0
+    return round(min(BRIGHTEN, BRIGHT_TOP / top), 3) if top > 0 else BRIGHTEN
 
 
 def _forest(img: np.ndarray, forest: bytes, colour_entry) -> tuple[np.ndarray, dict]:
