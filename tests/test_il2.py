@@ -145,6 +145,20 @@ def test_build_enu(tmp_path):
     assert acc["max"][0] < g["min"][0] + 13 * 50 * 1.05
 
 
+
+def test_max_grid_zero_takes_every_sample(tmp_path):
+    from heat3d_ext_il2.level import DEFAULT_MAX_GRID
+
+    src = _source(tmp_path)
+    every = build(src, tmp_path / "every", max_grid=0, water=False, towns=False, textures=False, log=lambda s: None)
+    thin = build(src, tmp_path / "thin", max_grid=40, water=False, towns=False, textures=False, log=lambda s: None)
+    assert every["heightmap"]["step"] == 1 and thin["heightmap"]["step"] > 1
+    w, h = every["heightmap"]["samples"]
+    doc = _doc(tmp_path / "every" / "landscape_x.glb")
+    assert doc["accessors"][doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]["count"] == w * h
+    # The default keeps every sample of a map up to 4096 a side; the largest maps every 2nd or 3rd.
+    assert DEFAULT_MAX_GRID == 4096
+
 def test_build_game_frame_and_bad_corners(tmp_path):
     src = _source(tmp_path)
     src.hini.values["mapne"] = "10.0, 10.0"  # corners of another map: ignored, so no earth placement

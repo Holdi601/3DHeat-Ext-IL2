@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+
+- `extract --max-grid` defaults to 4096 (was 1024): the large maps' ground every 2nd or 3rd heightmap sample (100-150 m
+  instead of 350-650 m), up to about 30 million triangles. `--max-grid 0` takes every sample, the game's own grid;
+  `--max-grid 1024` gives the lighter level of before.
+
 ## 0.10.0
 
 - Flight recorder (`heat3d-il2-level recorder install | remove | status | record | convert | watch | inventory`,

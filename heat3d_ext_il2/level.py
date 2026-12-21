@@ -46,7 +46,9 @@ from .gtp import Entry
 from .heightdat import iter_bands, parse_header, read_sampled
 from .hini import Hini, parse_hini
 
-DEFAULT_MAX_GRID = 1024
+#: Heightmap samples a side at most by default: the large maps (7,000-9,000 samples of 50 m) every 2nd or 3rd
+#: sample, 100-150 m. 0 takes every sample, the game's own grid; 1024 is the lighter level of 0.10.
+DEFAULT_MAX_GRID = 4096
 WGS84_A = 6378137.0
 WGS84_E2 = 6.69437999014e-3
 
@@ -252,7 +254,7 @@ def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, fr
     if frame == "enu" and not placed:
         notes.append("no way to place the map on the earth: written in the game's own metres instead")
         frame = "game"
-    step = max(1, int(math.ceil(max(w, h) / max_grid)))
+    step = 1 if max_grid <= 0 else max(1, int(math.ceil(max(w, h) / max_grid)))
     log(f"  {src.name}: {w}x{h} samples at {cell:g} m, every {step}")
     raw, cols, rows, decoded = read_sampled(payload, step)
     del payload

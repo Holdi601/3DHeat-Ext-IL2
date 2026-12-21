@@ -129,7 +129,7 @@ failed (the others are still written); 2 no install or no map found.
 | `<map> ...` / `--all` | map names as `list` prints them (wildcards allowed) / every map |
 | `-o`, `--out FOLDER` | output folder; each map goes in `<out>/<map>/` (required) |
 | `--game FOLDER` | an IL-2 folder, repeatable (also for `list`) |
-| `--max-grid N` | heightmap samples a side at most (default 1024) |
+| `--max-grid N` | heightmap samples a side at most (default 4096; 0: every sample, the game's own grid; 1024: the lighter level of 0.10) |
 | `--frame enu` / `--frame game` | the frame (below; default `enu`) |
 | `--origin LAT LON` | origin of the `enu` frame (a recording's `geo`; default the map's centre) |
 | `--no-water`, `--no-towns` | leave the water / the town footprints out |
@@ -180,7 +180,7 @@ holds the telemetry you load on top. The glb is written to
 
 | Part | What it is |
 |---|---|
-| `ground:<map>` | the terrain heightmap as a grid, at most `--max-grid` samples a side (default 1024: about 2 million triangles) |
+| `ground:<map>` | the terrain heightmap as a grid, at most `--max-grid` samples a side (default 4096: up to about 30 million triangles on the largest maps; 0: every sample) |
 | `water:<map>` | rivers, lakes and sea: flat quads at the water's height, one per grid cell enough of whose heightmap samples are under water (a third with the map's water mask, half without) |
 | `ground:<map> towns` | the built-up footprints of towns and villages, draped 1.5 m over the ground |
 

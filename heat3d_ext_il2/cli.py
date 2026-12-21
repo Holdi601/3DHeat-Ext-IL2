@@ -52,7 +52,9 @@ def main(argv: list[str] | None = None) -> int:
     ex.add_argument("-o", "--out", type=Path, required=True, help="output folder; each map goes in <out>/<map>/")
     ex.add_argument("--game", action="append", help="an IL-2 folder (repeatable)")
     ex.add_argument("--max-grid", type=int, default=DEFAULT_MAX_GRID,
-                    help=f"heightmap samples a side (default {DEFAULT_MAX_GRID})")
+                    help=f"heightmap samples a side at most (default {DEFAULT_MAX_GRID}: the large maps every 2nd or "
+                         "3rd sample; 0: every sample, the game's own grid - files of a gigabyte and more; 1024: the "
+                         "lighter level of 0.10)")
     ex.add_argument("--frame", choices=("enu", "game"), default="enu",
                     help="enu: metres east/altitude/north of --origin, like the watcher's Tacview tables (default); "
                          "game: the game's own metres (x north, y up, z east)")

@@ -44,7 +44,7 @@ A second run over maps already written:
 | `--all` | off | every map; seasons that share a heightmap and water map are written once |
 | `-o`, `--out` | required | the output folder; each map goes in `<out>/<map>/` |
 | `--game FOLDER` | found | an IL-2 folder (repeatable) |
-| `--max-grid N` | `1024` | heightmap samples a side at most (1024: about 2 million triangles); the map is sampled every *k* samples to fit |
+| `--max-grid N` | `4096` | heightmap samples a side at most; the map is sampled every *k* samples to fit. 4096 takes the large maps (7,000-9,000 samples of 50 m) every 2nd or 3rd sample, up to about 30 million triangles; `0` takes every sample, the game's own grid (files of a gigabyte and more for the large maps); `1024` (about 2 million triangles) is the lighter level of 0.10 |
 | `--frame` `enu` or `game` | `enu` | `enu`: metres east, altitude, north of `--origin`, like the Watcher's Tacview tables; `game`: the game's own metres (x north, y up, z east). A map that cannot be placed on the earth is written in `game` whatever is asked |
 | `--origin LAT LON` | the map's centre | the origin of the `enu` frame (a recording's `geo`) |
 | `--no-water` | off | leave the water out |
@@ -64,7 +64,8 @@ written), 2 no install or no map matched.
 ```bash
 heat3d-il2-level extract <map> -o levels                         # one map, enu frame round its centre
 heat3d-il2-level extract <map> --origin <lat> <lon> -o levels    # in the flat map of a recording with that geo
-heat3d-il2-level extract "<family>_*" --max-grid 2048 -o levels  # finer, several maps
+heat3d-il2-level extract "<family>_*" --max-grid 0 -o levels     # every sample, several maps
+heat3d-il2-level extract <map> --max-grid 1024 -o levels        # the lighter level of 0.10
 heat3d-il2-level extract --all --skip-existing -o levels         # every map, only the new ones
 heat3d-il2-level extract <map> --frame game -o levels            # the game's own metres, as mission files have them
 ```

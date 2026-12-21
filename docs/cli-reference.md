@@ -61,7 +61,9 @@ options:
                        written once
   -o, --out OUT        output folder; each map goes in <out>/<map>/
   --game GAME          an IL-2 folder (repeatable)
-  --max-grid MAX_GRID  heightmap samples a side (default 1024)
+  --max-grid MAX_GRID  heightmap samples a side at most (default 4096: the large maps
+                       every 2nd or 3rd sample; 0: every sample, the game's own grid -
+                       files of a gigabyte and more; 1024: the lighter level of 0.10)
   --frame {enu,game}   enu: metres east/altitude/north of --origin, like the watcher's
                        Tacview tables (default); game: the game's own metres (x north,
                        y up, z east)
