@@ -235,3 +235,16 @@ def test_unit_file_maps_on_lod0_and_summer_winter_variants(tmp_path):
     assert winter["pbrMetallicRoughness"]["baseColorTexture"]["index"] != m0["pbrMetallicRoughness"]["baseColorTexture"]["index"]
     assert winter["normalTexture"] == m0["normalTexture"]  # the same surface, another paint
     assert "extensions" in far  # the far levels switch paint too
+
+
+def test_shrinking_keeps_colour_where_alpha_is_zero():
+    # A diffuse keeps its shine in alpha (data, not opacity): Pillow alone would weight the colour by it.
+    from heat3d_ext_il2 import textures
+
+    rgba = np.zeros((64, 64, 4), np.uint8)
+    rgba[..., 0], rgba[..., 1], rgba[..., 2] = 200, 120, 40
+    dds = io.BytesIO()
+    Image.fromarray(rgba).save(dds, format="DDS")
+    for small, side in ((textures.decode_dds(dds.getvalue(), 16), 16), (textures.halve(rgba), 32)):
+        assert small.shape == (side, side, 4) and small[..., 3].max() == 0
+        assert np.abs(small[..., :3].astype(int) - [200, 120, 40]).max() <= 1

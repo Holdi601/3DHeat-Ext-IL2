@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Shrunk and halved textures keep their colour where alpha is 0 or low: each channel is resized on its own
+  (Pillow weights an RGBA picture's colour by its alpha, which darkened diffuses that keep their shine there).
+
 ## 0.11.0
 
 - `extract --max-grid` defaults to 4096 (was 1024): the large maps' ground every 2nd or 3rd heightmap sample (100-150 m

@@ -103,6 +103,16 @@ def _mip_layout(data: bytes):
     return head, w, h, mips, size
 
 
+def resize_bands(im, size: tuple[int, int], resample):
+    """An image resized channel by channel. Pillow weights an RGBA image's colour by its alpha when it resizes,
+    so where alpha is 0 the colour came out black: wrong where alpha is data (a diffuse keeps its shine there)."""
+    from PIL import Image
+
+    if im.mode != "RGBA":
+        return im.resize(size, resample)
+    return Image.merge("RGBA", [band.resize(size, resample) for band in im.split()])
+
+
 def decode_dds(data: bytes, max_side: int = MODEL_IMAGE_SIDE) -> np.ndarray:
     """A DDS's first image as RGBA uint8 (h, w, 4), at its largest mip level no larger than `max_side` (the top level
     resized when the file has no small enough level). Raises DdsError on anything unreadable."""
@@ -131,7 +141,7 @@ def decode_dds(data: bytes, max_side: int = MODEL_IMAGE_SIDE) -> np.ndarray:
     im = im.convert("RGBA")
     if max(im.size) > max_side:
         s = max_side / max(im.size)
-        im = im.resize((max(1, round(im.size[0] * s)), max(1, round(im.size[1] * s))), Image.LANCZOS)
+        im = resize_bands(im, (max(1, round(im.size[0] * s)), max(1, round(im.size[1] * s))), Image.LANCZOS)
     return np.asarray(im, np.uint8).copy()
 
 
@@ -373,7 +383,7 @@ def halve(image: np.ndarray) -> np.ndarray:
 
     h, w = image.shape[:2]
     im = Image.fromarray(np.ascontiguousarray(image), "RGBA" if image.shape[2] == 4 else "RGB")
-    return np.asarray(im.resize((max(1, w // 2), max(1, h // 2)), Image.LANCZOS), np.uint8).copy()
+    return np.asarray(resize_bands(im, (max(1, w // 2), max(1, h // 2)), Image.LANCZOS), np.uint8).copy()
 
 
 def glass_image(image: np.ndarray) -> np.ndarray:
