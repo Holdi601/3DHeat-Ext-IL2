@@ -13,7 +13,8 @@ text, plain or zipped). What IL-2 writes, by its own format strings (IL2Series.e
 Types it writes: Air+FixedWing, Ground+Vehicle, Ground+Vehicle+Tank, Sea+Watercraft, Air+Light,
 Ground+Static+Building+Aerodrome, Medium+Weapon+Bomb, Medium+Weapon+Rocket, Misc+Shrapnel, Air+Parachutist,
 Projectile+Shell. Longitude/latitude are absolute (no ReferenceLongitude/Latitude is written); when a file has a
-reference, it is added. The reader is generic: every property of every object and every global is kept, in the
+reference, it is added. Files are only ever opened for reading and closed when read: the game's recordings are
+never moved, renamed, deleted or held open, so Tacview and the game keep using them. The reader is generic: every property of every object and every global is kept, in the
 order written (a property a later game adds is a column without a code change).
 """
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import io
 import math
+from contextlib import closing
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -194,14 +196,15 @@ def recording_time(globs: dict[str, str]) -> float | None:
 def head_globals(path: Path, limit: int = 400) -> dict[str, str]:
     """The globals at the start of a recording (its first `limit` lines), without reading it all."""
     out: dict[str, str] = {}
-    for i, line in enumerate(open_lines(path)):
-        if i >= limit:
-            break
-        if line.startswith("0,"):
-            for p in split_fields(line)[1:]:
-                k, sep, v = p.partition("=")
-                if sep and k != "Event":
-                    out[k] = v
+    with closing(open_lines(path)) as lines:  # the file closed at once, also when stopping early
+        for i, line in enumerate(lines):
+            if i >= limit:
+                break
+            if line.startswith("0,"):
+                for p in split_fields(line)[1:]:
+                    k, sep, v = p.partition("=")
+                    if sep and k != "Event":
+                        out[k] = v
     return out
 
 

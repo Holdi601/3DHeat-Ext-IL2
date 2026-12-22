@@ -334,3 +334,62 @@ def test_cli_recorder_commands(tmp_path, capsys):
     S.write_report(game / "data" / "logs" / "txt")
     assert cli.main(["recorder", "convert", "--game", str(game), "-o", str(tmp_path / "out")]) == 0
     assert any(x.startswith("ok ") and x.endswith(".3dheat") for x in capsys.readouterr().out.splitlines())
+
+
+# ------------------------------------------------------------------ Tacview and the game's own recording keep working
+
+
+def _fingerprint(folder: Path) -> dict[str, tuple[str, int, int]]:
+    import hashlib
+
+    return {p.name: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_size, p.stat().st_mtime_ns)
+            for p in sorted(folder.iterdir()) if p.is_file()}
+
+
+def test_game_recordings_and_reports_are_only_read(tmp_path):
+    game = tmp_path / "IL-2"
+    (game / "data").mkdir(parents=True)
+    (game / "data" / "startup.cfg").write_text(S.STARTUP_CFG)
+    logs, tracks = game / "data" / "logs" / "txt", game / "data" / "Tracks"
+    S.write_report(logs)
+    S.write_acmi(tracks / "mission.acmi")
+    S.write_acmi(tracks / "other.acmi", delay=7200.0)  # one no report claims: converted on its own
+    before = (_fingerprint(tracks), _fingerprint(logs))
+    caps = tmp_path / "caps"
+    S.write_capture(caps / "a.il2cap")
+    now = time.time() + 3600
+    assert watch.run_once([game], tmp_path / "w", caps, Options(), settle_s=60, log=lambda s: None, now=now)
+    assert cli.main(["recorder", "convert", "--game", str(game), "-o", str(tmp_path / "c")]) == 0
+    convert(find_missions(sorted(logs.iterdir()))[0], tracks / "mission.acmi", [], tmp_path / "d", Options())
+    assert (_fingerprint(tracks), _fingerprint(logs)) == before  # same files, bytes and times
+    for p in list(tracks.iterdir()) + list(logs.iterdir()):  # not held open: Windows would refuse the rename
+        moved = p.with_name(p.name + ".x")
+        p.rename(moved)
+        moved.rename(p)
+
+
+def test_install_and_remove_keep_other_targets(tmp_path):
+    original = (
+        "[KEY = system]\r\n\tmission_text_log = 0\r\n[END]\r\n"
+        "[KEY = telemetrydevice]\r\n"
+        "\taddr = \"127.0.0.1\"\r\n"  # the game's default target (port from `port`)
+        "\taddr1 = \"127.0.0.1:41994\"   // JoyPro\r\n"
+        "\taddr2 = \"192.168.1.20:4123\"\r\n"
+        "\tdecimation = 2\r\n\tenable = true\r\n\tport = 4322\r\n[END]\r\n"
+        "[KEY = motiondevice]\r\n\taddr = \"127.0.0.1:4321\"\r\n\tdecimation = 1\r\n\tenable = true\r\n"
+        "\tport = 4321\r\n[END]\r\n"
+        "[KEY = track_record]\r\n\ttacviewrecord = 1\r\n[END]\r\n"
+    )
+    game = tmp_path / "IL-2"
+    (game / "data").mkdir(parents=True)
+    f = game / "data" / "startup.cfg"
+    f.write_bytes(original.encode())
+    theirs = [line for line in original.split("\r\n") if line.strip().startswith("addr")]
+    cfg.install(game, decimation=1)
+    installed = f.read_bytes().decode().split("\r\n")
+    for line in theirs:  # every other target still there, byte for byte
+        assert installed.count(line) == 1
+    assert '\taddr3 = "127.0.0.1:41996"' in installed and '\taddr1 = "127.0.0.1:41997"' in installed
+    assert "\ttacviewrecord = 1" in installed  # the game's own Tacview recording stays on
+    cfg.remove(game)
+    assert f.read_bytes() == original.encode()
