@@ -1,6 +1,7 @@
 """
 `heat3d-il2-level list`, `heat3d-il2-level extract <map>... | --all -o <folder>`, `heat3d-il2-level models`,
-`heat3d-il2-level catalog` and `heat3d-il2-level --check [--json]`
+`heat3d-il2-level catalog`, `heat3d-il2-level --check [--json]` and `heat3d-il2-level recorder ...` (the flight
+recorder: install / remove / status / record / convert / watch / inventory, see docs/recorder.md)
 
 Reads the maps of IL-2 Sturmovik: Great Battles (and, as far as it can, IL-2
 Series: Korea) from the user's own install and writes each as
@@ -24,6 +25,11 @@ from .level import DEFAULT_MAX_GRID, build
 
 
 def main(argv: list[str] | None = None) -> int:
+    args_in = sys.argv[1:] if argv is None else list(argv)
+    if args_in[:1] == ["recorder"]:
+        from .recorder.cli import main as recorder_main
+
+        return recorder_main(args_in[1:])
     try:
         from . import update
 
@@ -36,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true", help="with --check: as one JSON object")
     ap.add_argument("--levels", help="the 3DHeat levels folder (default: HEAT3D_LEVELS)")
     sub = ap.add_subparsers(dest="cmd")
+    sub.add_parser("recorder", help="the flight recorder (`recorder --help`)")
     ls = sub.add_parser("list", help="list the maps found")
     ls.add_argument("--game", action="append", help="an IL-2 folder (repeatable; default: found through Steam)")
     ex = sub.add_parser("extract", help="extract maps")

@@ -12,12 +12,13 @@ The other pages explain each command step by step.
 
 ```text
 usage: heat3d-il2-level [-h] [--version] [--check] [--json] [--levels LEVELS]
-                        {list,extract,models,catalog} ...
+                        {recorder,list,extract,models,catalog} ...
 
 IL-2 Sturmovik maps into 3DHeat .glb levels
 
 positional arguments:
-  {list,extract,models,catalog}
+  {recorder,list,extract,models,catalog}
+    recorder            the flight recorder (`recorder --help`)
     list                list the maps found
     extract             extract maps
     models              every aircraft, vehicle, gun and ship model as a local 3DHeat

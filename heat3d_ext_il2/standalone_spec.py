@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 
 from . import __version__
-from .app.spec import GameSpec, MapSource, Spec
+from .app.spec import GameSpec, Input, MapSource, Spec, Task
 
 GREAT_BATTLES, KOREA = "Great Battles", "Korea"
 
@@ -204,6 +204,53 @@ def _game(key: str, label: str, which: str, maps, subdir: str, content: bool) ->
     )
 
 
+# ------------------------------------------------------------------ the flight recorder (docs/recorder.md)
+
+TOOL = "heat3d-il2-level"
+RATES = [("50", "50 a second: everything the game sends (best)"), ("25", "25 a second"), ("10", "10 a second"),
+         ("5", "5 a second"), ("2", "2 a second"), ("1", "once a second")]
+TABLE_RATES = [("0", "every frame the game wrote (best)"), ("50", "at most 50 a second per unit"),
+               ("10", "at most 10 a second per unit"), ("5", "at most 5 a second per unit"),
+               ("1", "once a second per unit")]
+
+
+def _recordings(_levels: Path) -> str:
+    from .recorder.watch import default_out
+
+    return str(default_out())
+
+
+_OUT = Input("out", "Where the recorded missions go", "folder", default=_recordings)
+_TABLE = Input("table", "How many places per unit", "choice", default="0", choices=TABLE_RATES,
+               hint="Events (hits, kills, bail-outs ...) are always kept at their exact time.")
+
+TASKS = [
+    Task("rec-install", "Set up IL-2 for recording",
+         [Input("rate", "How often your own plane's data is sent", "choice", default="50", choices=RATES,
+                hint="50 a second costs the game next to nothing. Close IL-2 first.")],
+         lambda v, levels: [TOOL, "recorder", "install", "--rate", v.get("rate") or "50"],
+         help="switches on the game's mission reports, its own Tacview recording and its telemetry (a backup of "
+              "startup.cfg is kept; Undo takes it back)", kind="quick", action="Set up"),
+    Task("rec-record", "Record IL-2 flights",
+         [_OUT, _TABLE],
+         lambda v, levels: [TOOL, "recorder", "record", "--watch", "-o", v["out"], "--table-rate", v.get("table") or "0"],
+         help="listens while you fly; each mission becomes one file when it ends", kind="live",
+         action="Start recording"),
+    Task("rec-convert", "Convert the last IL-2 mission",
+         [_OUT, _TABLE],
+         lambda v, levels: [TOOL, "recorder", "convert", "-o", v["out"], "--table-rate", v.get("table") or "0"],
+         help="the newest mission the game logged, with its Tacview file and what was recorded", action="Convert"),
+    Task("rec-convert-all", "Convert every IL-2 mission found",
+         [_OUT, _TABLE],
+         lambda v, levels: [TOOL, "recorder", "convert", "--all", "-o", v["out"], "--table-rate", v.get("table") or "0"],
+         help="every mission report the game kept", action="Convert"),
+    Task("rec-status", "Is IL-2 set up for recording?", [],
+         lambda v, levels: [TOOL, "recorder", "status"], kind="quick", action="Check"),
+    Task("rec-remove", "Undo the recording setup", [],
+         lambda v, levels: [TOOL, "recorder", "remove"],
+         help="takes back exactly what the setup changed in startup.cfg", kind="quick", action="Undo"),
+]
+
 SPEC = Spec(
     id="heat3d-il2",
     name="3DHeat IL-2",
@@ -211,7 +258,7 @@ SPEC = Spec(
     version=__version__,
     tools={"heat3d-il2-level": "heat3d_ext_il2.cli:main"},
     default_tool="heat3d-il2-level",
-    description="IL-2 Sturmovik maps as 3D levels for the 3DHeat viewer",
+    description="IL-2 Sturmovik maps as 3D levels for the 3DHeat viewer, and a flight recorder for its missions",
     module="heat3d_ext_il2.standalone_spec",
     games=[
         # Korea keeps its archives' file names hashed: its unit models are not read, so it has no catalogue here.
@@ -219,6 +266,8 @@ SPEC = Spec(
         _game("il2-korea", "IL-2 Series: Korea", KOREA, _maps_korea, "il2-korea", False),
     ],
     min_free_gb=2.0,
+    tasks=TASKS,
+    tray=True,
     notice="Not affiliated with or endorsed by 1C Game Studios / 777 Studios.",
 )
 

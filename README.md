@@ -137,6 +137,14 @@ failed (the others are still written); 2 no install or no map found.
 
 Every option, as the program prints it: [Command reference](https://holdi601.github.io/3DHeat-Ext-IL2/cli-reference.html).
 
+## Flight recorder
+
+`heat3d-il2-level recorder install` switches the game's mission reports, its own Tacview recording and its
+telemetry on (backup + `recorder remove` to undo); `recorder record --watch` listens while you fly and writes one
+`.3dheat` per mission: every unit's place over its life, every hit, damage, kill and bail-out with shooter and
+weapon, each unit's health and crew over time, objectives and airfields, and your own plane's instruments up to
+50 Hz. Read-only. Details: [docs/recorder.md](docs/recorder.md).
+
 ## Unit models and the unit list
 
 ```bash

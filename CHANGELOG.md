@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.0
+
+- Flight recorder (`heat3d-il2-level recorder install | remove | status | record | convert | watch | inventory`,
+  docs/recorder.md; app buttons *Set up IL-2 for recording*, *Record IL-2 flights* (tray), *Convert ...*, *Undo*).
+  Read-only, from the game's own outputs: mission reports (every AType, every field), the game's Tacview
+  recording (every unit's frames) and the telemetry + motion UDP output (own plane up to 50 Hz), merged into one
+  `.3dheat` per mission: the Tacview table with each unit's states (life, health, damage, hits, crew, in air,
+  group, ammunition, fuel ...) on every row and every change as a `state` event with its cause, events at their
+  exact time and place, side tables `flight`, `units`, `objectives`, `events`, `chat`, `raw`, plus
+  `coverage.json` (exposed vs recorded). The live listener (ports 41996/41997) writes kill-safe capture files and
+  measures its own cost. `install` adds its own telemetry target (others stay), keeps a backup and notes each
+  change; `remove` takes back exactly those; neither runs while the game runs.
+- Vendored the shared sim-recorder files `simtable.py`, `container.py`, `match_name.py`, `match_names.py`.
+- pyarrow is a dependency.
+
 ## 0.9.0
 
 - `models`: the finest level's materials carry the game's normal map (the `_B` texture: green flipped to glTF's

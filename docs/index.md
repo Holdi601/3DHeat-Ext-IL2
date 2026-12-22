@@ -29,6 +29,10 @@ What it is useful for:
   share a heightmap are written once.
 - **Where on the earth.** Each level's `.json` carries its corners and
   latitude/longitude box, and how they were found.
+- **Record your missions.** The [flight recorder](recorder.md) writes one
+  `.3dheat` per mission from the game's own outputs: every unit's place,
+  every hit, kill and bail-out, health and crew over time, and your plane's
+  instruments up to 50 times a second.
 
 ![From an IL-2 install to a 3DHeat level](assets/img/flow.svg)
 
