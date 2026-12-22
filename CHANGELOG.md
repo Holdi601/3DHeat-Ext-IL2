@@ -12,6 +12,8 @@
   `coverage.json` (exposed vs recorded). The live listener (ports 41996/41997) writes kill-safe capture files and
   measures its own cost. `install` adds its own telemetry target (others stay), keeps a backup and notes each
   change; `remove` takes back exactly those; neither runs while the game runs.
+- The recorder runs beside Tacview: the game's own `.acmi` files and mission reports are only read, never moved,
+  renamed or deleted, and other telemetry targets stay byte-identical through `install` and `remove` (tested).
 - Vendored the shared sim-recorder files `simtable.py`, `container.py`, `match_name.py`, `match_names.py`.
 - pyarrow is a dependency.
 
