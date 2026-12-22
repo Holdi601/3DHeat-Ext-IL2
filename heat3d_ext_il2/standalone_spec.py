@@ -60,11 +60,16 @@ def _season_groups(game: Path) -> list[tuple[str, list[str], list[Path]]]:
         parts = [e, hm, files.get(hini.path("water_map") or ""), files.get(hini.path("water") or ""),
                  files.get(name.rsplit("/", 1)[0] + "/textures.tini")]
         g["archives"] |= {p.archive for p in parts if p is not None}
+    # the editor templates that hold a terrain's buildings are its sources too: a changed template is a changed level
+    from . import templates as tpl
+
+    found = tpl.find_templates(game)
+    by_map = tpl.assign(found, [f for g in groups.values() for f in g["folders"]]) if found else {}
     out = []
     for g in groups.values():
         folders = sorted(g["folders"])
         mid = g["home"] if g["home"] in folders else folders[0]
-        out.append((mid, folders, sorted(g["archives"])))
+        out.append((mid, folders, sorted(g["archives"]) + sorted(by_map.get(mid, []))))
     return sorted(out)
 
 
@@ -198,7 +203,7 @@ def _game(key: str, label: str, which: str, maps, subdir: str, content: bool) ->
     return GameSpec(
         key=key, label=label, find=_finder(which), subdir=subdir, build=_build, maps=maps, extract=_extract,
         existing_outputs=_existing,
-        output_version="0.9.0",  # 0.9.0: ground colour on every map, unit files v3
+        output_version="0.12.0",  # 0.12.0: buildings, bridges and airfield buildings; 0.9.0: ground colour, unit files v3
         platforms=("windows-x64", "linux-x64"),
         **hooks,
     )

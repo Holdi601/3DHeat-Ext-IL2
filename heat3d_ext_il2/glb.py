@@ -80,6 +80,31 @@ class Part:
     extras: dict | None = None
 
 
+@dataclass
+class KindPrim:
+    """One material's triangles of a kind's shape, in the kind's own frame, wound counter-clockwise outside."""
+
+    positions: np.ndarray  # (n, 3)
+    faces: np.ndarray  # (m, 3), into positions
+    colours: np.ndarray  # (n, 4) uint8: the colour under each vertex (a reader without the image draws it)
+    material: dict  # a glTF material; a textured one gets its baseColorTexture from `image`
+    uvs: np.ndarray | None = None  # (n, 2), with `image`
+    image: str | None = None  # a key of write_glb's `kind_images`
+
+
+@dataclass
+class Kind:
+    """A model placed many times: one node over its finest shape, its coarser shapes' meshes in `extras.lods`, each
+    placement an instance (`EXT_mesh_gpu_instancing`: TRANSLATION, ROTATION as x y z w, SCALE)."""
+
+    name: str  # the node's name: `props:<model>`
+    shapes: list  # [[KindPrim]], finest first
+    translation: np.ndarray  # (k, 3)
+    rotation: np.ndarray  # (k, 4)
+    scale: np.ndarray  # (k, 3)
+    extras: dict = None
+
+
 def compute_normals(positions: np.ndarray, faces: np.ndarray) -> np.ndarray:
     """
     Smooth normals, area-weighted by construction.
@@ -153,6 +178,8 @@ def write_glb(
     uvs: np.ndarray | None = None,
     quantize: bool = True,
     repeat: bool = False,
+    kinds: list[Kind] | None = None,
+    kind_images: dict[str, tuple[bytes, str]] | None = None,
 ) -> Path:
     """
     Write a mesh, as one part or as several.
@@ -168,6 +195,9 @@ def write_glb(
     With `repeat`, textures tile: UVs are written as floats, unclamped, and the
     sampler repeats. Frostbite's materials tile across a wall; clamped, every
     texture past its first copy would smear its edge pixels.
+
+    `kinds` are written after the parts, each as an instanced node (`Kind`); `kind_images` holds their encoded
+    images (bytes, MIME type) by the keys their primitives name. Their textures repeat.
 
     Raises rather than writing something a viewer would open and show wrongly:
     an index past the end of the vertex list renders as noise, a textured part
@@ -368,6 +398,75 @@ def write_glb(
             node["extras"] = part.extras
         nodes.append(node)
 
+    kind_samplers = False
+    if kinds:
+        kind_tex: dict[str, int] = {}
+        mat_of: dict[str, int] = {}
+
+        def kind_material(material: dict, image: str | None) -> int:
+            key = json.dumps([material, image], sort_keys=True)
+            if key not in mat_of:
+                m = json.loads(json.dumps(material))
+                if image is not None:
+                    if image not in kind_tex:
+                        data, mime = kind_images[image]
+                        images.append({"bufferView": add_view(data, None), "mimeType": mime})
+                        textures.append({"source": len(images) - 1, "sampler": 1})
+                        kind_tex[image] = len(textures) - 1
+                    m.setdefault("pbrMetallicRoughness", {})["baseColorTexture"] = {"index": kind_tex[image]}
+                materials.append(m)
+                mat_of[key] = len(materials) - 1
+            return mat_of[key]
+
+        for kind in kinds:
+            ids = []
+            for si, shape in enumerate(kind.shapes):
+                prims = []
+                for p in shape:
+                    pv = np.ascontiguousarray(p.positions, np.float32)
+                    f = np.ascontiguousarray(p.faces, np.uint32)
+                    if not len(f):
+                        continue
+                    attrs = {
+                        "POSITION": add_accessor(add_view(pv.tobytes(), _ARRAY_BUFFER), len(pv), "VEC3", _FLOAT,
+                                                 min=pv.min(axis=0).tolist(), max=pv.max(axis=0).tolist()),
+                        "COLOR_0": add_accessor(
+                            add_view(np.ascontiguousarray(p.colours, np.uint8).tobytes(), _ARRAY_BUFFER),
+                            len(pv), "VEC4", _UNSIGNED_BYTE, normalized=True),
+                    }
+                    textured = p.image is not None and p.uvs is not None
+                    if textured:
+                        uv = np.ascontiguousarray(p.uvs, np.float32)
+                        attrs["TEXCOORD_0"] = add_accessor(add_view(uv.tobytes(), _ARRAY_BUFFER), len(uv), "VEC2",
+                                                           _FLOAT)
+                    short = len(pv) <= 65535
+                    idx = add_accessor(add_view(f.astype("<u2" if short else "<u4").tobytes(), _ELEMENT_ARRAY_BUFFER),
+                                       int(f.size), "SCALAR", _UNSIGNED_SHORT if short else _UNSIGNED_INT)
+                    prims.append({"attributes": attrs, "indices": idx,
+                                  "material": kind_material(p.material, p.image if textured else None), "mode": 4})
+                if not prims:
+                    continue
+                label = kind.name.split(":", 1)[-1][:64]
+                meshes.append({"name": label if si == 0 else f"{label} lod{si}", "primitives": prims})
+                ids.append(len(meshes) - 1)
+            if not ids:
+                continue
+            inst = {
+                "TRANSLATION": add_accessor(add_view(np.ascontiguousarray(kind.translation, np.float32).tobytes(), None),
+                                            len(kind.translation), "VEC3", _FLOAT,
+                                            min=np.asarray(kind.translation, np.float32).min(0).tolist(),
+                                            max=np.asarray(kind.translation, np.float32).max(0).tolist()),
+                "ROTATION": add_accessor(add_view(np.ascontiguousarray(kind.rotation, np.float32).tobytes(), None),
+                                         len(kind.rotation), "VEC4", _FLOAT),
+                "SCALE": add_accessor(add_view(np.ascontiguousarray(kind.scale, np.float32).tobytes(), None),
+                                      len(kind.scale), "VEC3", _FLOAT),
+            }
+            extras = dict(kind.extras or {})
+            extras["lods"] = ids[1:]
+            nodes.append({"name": kind.name, "mesh": ids[0],
+                          "extensions": {"EXT_mesh_gpu_instancing": {"attributes": inst}}, "extras": extras})
+        kind_samplers = bool(kind_tex)
+
     document = {
         "asset": {"version": "2.0", "generator": "heat3d_ext_il2"},
         "scene": 0,
@@ -384,6 +483,9 @@ def write_glb(
         # is what says a reader has to understand them.
         document["extensionsUsed"] = ["KHR_mesh_quantization"]
         document["extensionsRequired"] = ["KHR_mesh_quantization"]
+    if any("extensions" in n for n in nodes):
+        # Not required: a reader without it still shows each kind's finest shape once.
+        document["extensionsUsed"] = document.get("extensionsUsed", []) + ["EXT_mesh_gpu_instancing"]
     if images:
         document["images"] = images
         document["textures"] = textures
@@ -395,6 +497,10 @@ def write_glb(
                 "wrapT": _REPEAT if repeat else _CLAMP_TO_EDGE,
             }
         ]
+        if kind_samplers:
+            document["samplers"].append(
+                {"magFilter": _LINEAR, "minFilter": _LINEAR_MIPMAP_LINEAR, "wrapS": _REPEAT, "wrapT": _REPEAT}
+            )
 
     text = json.dumps(document, separators=(",", ":")).encode("utf-8")
     text += b" " * ((-len(text)) % 4)

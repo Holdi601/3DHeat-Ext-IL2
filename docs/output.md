@@ -14,6 +14,7 @@ beside it. The glb is written to
 | `ground:<map>` | the terrain heightmap as a grid, at most `--max-grid` samples a side (default 4096: up to about 30 million triangles on the largest maps; 0: every sample), drawn with the map's ground colour: one JPEG of at most 4096 pixels a side (the game's 800 m ground tiles and its forest blocks, see [How the files are read](reading.html)) through `TEXCOORD_0`; `--no-textures` leaves it out (then one colour) |
 | `water:<map>` | rivers, lakes and sea: flat quads at the water's height, one per grid cell enough of whose heightmap samples are under water (a third with the map's water mask, half without) |
 | `ground:<map> towns` | the built-up footprints of towns and villages, draped 1.5 m over the ground |
+| `props:<model>` | the buildings, town quarters, bridges and airfield buildings of the game's editor templates: each model once, its coarser levels in `extras.lods` (`levels`, `lodDistances`), every object an instance (`EXT_mesh_gpu_instancing`: position, turn, size) on the drawn ground; textured where the archives hold the model's texture, else in its colour; `extras.drawAs` = `structure`. The JSON's `parts.buildings` counts objects, kinds and triangles and lists the templates used |
 
 ![A synthetic map's level from above, coloured by height, with its water strip; the legend gives the colours](assets/img/level-top.svg)
 

@@ -1,7 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (unreleased)
 
+- Levels carry the maps' buildings, town quarters, bridges and airfield buildings: the objects of the game's
+  mission-editor templates (`data/Template/*.Group`: `Block`, `Bridge` and `Ground`), matched to each map by name and
+  season and kept only inside its play area, copies shared by overlapping templates once. Each model is written once
+  as an instanced kind (`props:<model>`, `EXT_mesh_gpu_instancing`, its intact levels of detail in `extras.lods`,
+  `extras.drawAs` = `structure`), every object an instance turned by its YOri and standing on the drawn ground;
+  textured where the archives hold the model's texture. `extract --no-buildings` leaves them out; `extract` prints
+  the objects, kinds and triangles at the finest level, the JSON's `parts.buildings` the details.
+- Level output version 0.12.0: levels written by older versions count as outdated, so the app's extract writes them
+  again.
 - Shrunk and halved textures keep their colour where alpha is 0 or low: each channel is resized on its own
   (Pillow weights an RGBA picture's colour by its alpha, which darkened diffuses that keep their shine there).
 

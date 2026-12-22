@@ -9,7 +9,8 @@ nav_order: 1
 Great Battles**, read from **your own install**, into 3D models - levels -
 you can fly over in the [3DHeat](https://github.com/Holdi601/3DHeat) viewer
 ([documentation](https://holdi601.github.io/3DHeat/)): the hills, rivers,
-lakes, sea and towns, placed where they lie on the earth. A second IL-2 game
+lakes, sea, towns with their buildings, bridges and airfield buildings, placed
+where they lie on the earth. A second IL-2 game
 whose archives hide their file table is read as far as they allow
 ([details](archives-without-table.md)).
 

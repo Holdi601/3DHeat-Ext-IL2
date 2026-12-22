@@ -8,7 +8,7 @@ nav_order: 3
 ```text
 heat3d-il2-level extract (<map> ... | --all) -o <folder> [--game FOLDER ...]
                  [--max-grid N] [--frame enu|game] [--origin LAT LON]
-                 [--no-water] [--no-towns] [--skip-existing]
+                 [--no-water] [--no-towns] [--no-buildings] [--skip-existing]
 ```
 
 ## Step by step
@@ -23,7 +23,9 @@ New to the command line? Read [Before you start](before-you-start.md) first.
    reference point). Without it the map's centre is the origin, and the
    `.json`'s `geo` says which.
 4. The command prints a line per map as it decodes it, then
-   `ok <glb> <triangles> (<frame> frame)` or `failed <map>: <why>`.
+   `ok <glb> <triangles> (<frame> frame)` (with the buildings' objects, kinds
+   and triangles at the finest level where the map has them) or
+   `failed <map>: <why>`.
 5. Load `<folder>/<map>/<map>.glb` in the viewer's Background / level panel.
 
 ![extract on a synthetic install](assets/img/extract.svg)
@@ -49,6 +51,7 @@ A second run over maps already written:
 | `--origin LAT LON` | the map's centre | the origin of the `enu` frame (a recording's `geo`) |
 | `--no-water` | off | leave the water out |
 | `--no-towns` | off | leave the town footprints out |
+| `--no-buildings` | off | leave the buildings, bridges and airfield buildings out |
 | `--skip-existing` | off | leave maps whose `.glb` already exists |
 
 Every option, as the program prints it: [Command reference](cli-reference.md).

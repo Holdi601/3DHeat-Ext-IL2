@@ -72,6 +72,10 @@ class MapSource:
     tini: Entry | None = None
     files: dict | None = None
     forest: Entry | None = None
+    #: The buildings, bridges and airfield buildings (`levelobjects.py`): the install's folder (its object models)
+    #: and the editor templates that may hold this map's objects (`templates.assign`).
+    root: Path | None = None
+    templates: list = field(default_factory=list)
 
     def corners(self) -> dict[str, tuple[float, float]] | None:
         """The four corners' (lat, lon), if the map's height.hini gives them."""
@@ -185,6 +189,59 @@ def _water_cells_exact(src: MapSource, rows: np.ndarray, cols: np.ndarray, w: in
     return count, level
 
 
+def _ground_at(heights, rows, cols, h, cell, x, z):
+    """The drawn ground's height (bilinear over the output grid) at game positions x (north), z (east)."""
+    fr = np.interp(((h - 1) * cell - np.asarray(x, np.float64)) / cell, rows, np.arange(len(rows)))
+    fc = np.interp(np.asarray(z, np.float64) / cell, cols, np.arange(len(cols)))
+    r0 = np.clip(np.floor(fr).astype(int), 0, len(rows) - 2)
+    c0 = np.clip(np.floor(fc).astype(int), 0, len(cols) - 2)
+    tr, tc = fr - r0, fc - c0
+    return (heights[r0, c0] * (1 - tr) * (1 - tc) + heights[r0 + 1, c0] * tr * (1 - tc)
+            + heights[r0, c0 + 1] * (1 - tr) * tc + heights[r0 + 1, c0 + 1] * tr * tc)
+
+
+def _add_objects(src, kinds_out, record, notes, heights, rows, cols, h, w, cell, latlon, origin, textures, log) -> None:
+    """The templates' buildings, bridges and airfield buildings as instanced kinds (`levelobjects.py`)."""
+    from . import levelobjects as lo
+
+    hini = src.hini
+    lim = [hini.number(k, None) for k in ("limitMinX", "limitMinZ", "limitMaxX", "limitMaxZ")] if hini else []
+    if len(lim) != 4 or any(v is None for v in lim) or lim[2] <= lim[0] or lim[3] <= lim[1]:
+        lim = [0.0, 0.0, (h - 1) * cell, (w - 1) * cell]
+    # never past the heightmap
+    lim = (max(lim[0], 0.0), max(lim[1], 0.0), min(lim[2], (h - 1) * cell), min(lim[3], (w - 1) * cell))
+    objs, info = lo.load_objects(src.templates, lim, log=log)
+    if not len(objs):
+        record["parts"]["buildings"] = {"objects": 0, **info}
+        return
+
+    if origin is not None:
+        def horizontal(x, z):
+            lat, lon = latlon(np.asarray(x, np.float64), np.asarray(z, np.float64))
+            east, north = tangent(lat, lon, *origin)
+            return east, -north
+    else:
+        def horizontal(x, z):
+            return np.asarray(x, np.float64), np.asarray(z, np.float64)
+
+    models = lo.ObjectModels(src.root, textured=textures)
+    kinds, images, counts = lo.make_kinds(objs, models, horizontal,
+                                          lambda x, z: _ground_at(heights, rows, cols, h, cell, x, z), log=log)
+    kinds_out[:] = [kinds, images]
+    if models.missing:
+        notes.append(f"{len(models.missing)} object models not in the archives (their objects are not drawn)")
+    if models.failed:
+        notes.append(f"{len(models.failed)} object models not read: " + "; ".join(models.failed[:5]))
+    record["parts"]["buildings"] = {
+        **counts, **info,
+        "what": "buildings, town quarters, bridges and airfield buildings: the objects of the game's editor templates "
+                "for this map (data/Template), each model once (props:<model>), every object an instance on the "
+                "drawn ground",
+    }
+    log(f"  buildings: {counts['objects']:,} objects, {counts['kinds']:,} kinds, "
+        f"{counts['trianglesFinest']:,} triangles at finest")
+
+
 def _add_towns(src, positions, parts, record, notes, heights, rows, cols, h, cell, latlon, origin) -> None:
     """The built-up footprints of towns and villages (the maps' town ground decals), draped 1.5 m over the ground."""
     from .townmesh import read_town_mesh
@@ -204,14 +261,7 @@ def _add_towns(src, positions, parts, record, notes, heights, rows, cols, h, cel
     v = np.concatenate(vs)
     f = np.concatenate(fs)
     x, z = v[:, 0], v[:, 2]
-    # Fractional position on the output grid, then bilinear height from it.
-    fr = np.interp(((h - 1) * cell - x) / cell, rows, np.arange(len(rows)))
-    fc = np.interp(z / cell, cols, np.arange(len(cols)))
-    r0 = np.clip(np.floor(fr).astype(int), 0, len(rows) - 2)
-    c0 = np.clip(np.floor(fc).astype(int), 0, len(cols) - 2)
-    tr, tc = fr - r0, fc - c0
-    y = (heights[r0, c0] * (1 - tr) * (1 - tc) + heights[r0 + 1, c0] * tr * (1 - tc)
-         + heights[r0, c0 + 1] * (1 - tr) * tc + heights[r0 + 1, c0 + 1] * tr * tc) + 1.5
+    y = _ground_at(heights, rows, cols, h, cell, x, z) + 1.5
     if origin is not None:
         lat, lon = latlon(x, z)
         east, north = tangent(lat, lon, *origin)
@@ -230,7 +280,7 @@ def _add_towns(src, positions, parts, record, notes, heights, rows, cols, h, cel
 
 def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, frame: str = "enu",
           origin: tuple[float, float] | None = None, water: bool = True, towns: bool = True, textures: bool = True,
-          log=print) -> dict:
+          objects: bool = True, log=print) -> dict:
     t0 = time.time()
     out_dir.mkdir(parents=True, exist_ok=True)
     hini = src.hini
@@ -283,8 +333,8 @@ def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, fr
                       "settingsFrom": "height.hini" if hini else "estimated (see notes)",
                       "sectors": hd["sectors_x"] * hd["sectors_y"], "badSectors": decoded["bad_sectors"],
                       "suspiciousSectors": decoded["suspicious_sectors"]},
-        "notRead": ["buildings and airfields: the map files hold town footprints only (drawn), the buildings are "
-                    "placed by the game at run time; airfields are mission objects",
+        "notRead": ["buildings no editor template places (a mission may add its own), objects' damaged states (drawn "
+                    "intact) and the runways' ground decals",
                     "forests as trees (forest_map.wtr: its 400 m blocks are read and coloured on the ground, the "
                     "shapes inside them are not decoded)",
                     "the exact shore inside water.wtr's 400 m blocks (narrowed with the water map instead)",
@@ -417,6 +467,16 @@ def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, fr
         if notes:
             record["notes"] = notes
 
+    kinds: list = []
+    if objects and src.templates:
+        try:
+            _add_objects(src, kinds, record, notes, heights, rows, cols, h, w, cell, latlon,
+                         origin if frame == "enu" else None, textures, log)
+        except Exception as e:  # the buildings never cost the level
+            notes.append(f"buildings not read ({type(e).__name__}: {e})")
+        if notes:
+            record["notes"] = notes
+
     glb_path = out_dir / f"{src.name}.glb"
     tmp = glb_path.with_suffix(".glb.part")
     allpos = np.concatenate(positions)
@@ -424,7 +484,8 @@ def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, fr
     if ground_uv is not None:
         uvs = np.zeros((len(allpos), 2), np.float32)
         uvs[:len(ground_uv)] = ground_uv
-    write_glb(tmp, allpos, parts=parts, uvs=uvs)
+    write_glb(tmp, allpos, parts=parts, uvs=uvs, kinds=kinds[0] if kinds else None,
+              kind_images=kinds[1] if kinds else None)
     tmp.replace(glb_path)
     record["seconds"] = round(time.time() - t0, 1)
     (out_dir / f"{src.name}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")

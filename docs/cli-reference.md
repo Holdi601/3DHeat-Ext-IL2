@@ -49,7 +49,7 @@ options:
 usage: heat3d-il2-level extract [-h] [--all] -o OUT [--game GAME]
                                 [--max-grid MAX_GRID] [--frame {enu,game}]
                                 [--origin LAT LON] [--no-water] [--no-towns]
-                                [--no-textures] [--skip-existing]
+                                [--no-buildings] [--no-textures] [--skip-existing]
                                 [maps ...]
 
 positional arguments:
@@ -71,6 +71,8 @@ options:
                        centre
   --no-water           leave the water out
   --no-towns           leave the town footprints out
+  --no-buildings       leave the buildings, bridges and airfield buildings (the editor
+                       templates' objects) out
   --no-textures        leave the ground's colour image out
   --skip-existing      leave maps whose .glb exists
 ```

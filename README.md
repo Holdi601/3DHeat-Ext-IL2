@@ -3,7 +3,8 @@
 **What is it?** A small program that turns the maps of IL-2 Sturmovik: Great
 Battles, read from your own install, into 3D models - levels - you can fly
 over in the [3DHeat](https://github.com/Holdi601/3DHeat) viewer: the hills,
-rivers, lakes, sea and towns, placed where they lie on the earth.
+rivers, lakes, sea, towns with their buildings, bridges and airfield buildings,
+placed where they lie on the earth.
 
 **Why would I use it?** To see your IL-2 flights over the game's own map. A
 flight recorded with Tacview and converted by the 3DHeat Watcher lands on the
@@ -120,7 +121,8 @@ python -m heat3d_ext_il2 ...                                 # the same, without
 
 The installs are found through Steam; `--game <folder>` (repeatable) or
 `HEAT3D_IL2_GAME` say where they are otherwise. `extract` prints
-`ok <glb> <n> triangles (<frame> frame)` or `failed <map>: <why>` per map
+`ok <glb> <n> triangles (<frame> frame)` (with `, buildings: <objects> objects,
+<kinds> kinds, <n> triangles at finest` where the map has them) or `failed <map>: <why>` per map
 (set `HEAT3D_DEBUG` for the full traceback). Exit status: 0 done; 1 any map
 failed (the others are still written); 2 no install or no map found.
 
@@ -133,6 +135,7 @@ failed (the others are still written); 2 no install or no map found.
 | `--frame enu` / `--frame game` | the frame (below; default `enu`) |
 | `--origin LAT LON` | origin of the `enu` frame (a recording's `geo`; default the map's centre) |
 | `--no-water`, `--no-towns` | leave the water / the town footprints out |
+| `--no-buildings` | leave the buildings, bridges and airfield buildings out |
 | `--skip-existing` | leave maps whose `.glb` exists |
 
 Every option, as the program prints it: [Command reference](https://holdi601.github.io/3DHeat-Ext-IL2/cli-reference.html).
@@ -183,6 +186,7 @@ holds the telemetry you load on top. The glb is written to
 | `ground:<map>` | the terrain heightmap as a grid, at most `--max-grid` samples a side (default 4096: up to about 30 million triangles on the largest maps; 0: every sample) |
 | `water:<map>` | rivers, lakes and sea: flat quads at the water's height, one per grid cell enough of whose heightmap samples are under water (a third with the map's water mask, half without) |
 | `ground:<map> towns` | the built-up footprints of towns and villages, draped 1.5 m over the ground |
+| `props:<model>` | the buildings, town quarters, bridges and airfield buildings: each model of the game once, with its finer and coarser levels (`extras.lods`, `levels`, `lodDistances`), every object an instance (`EXT_mesh_gpu_instancing`: position, turn, size), on the drawn ground; textured where the archives hold the model's texture, else in its colour; `extras.drawAs` = `structure`. The JSON's `parts.buildings` counts objects, kinds, triangles at the finest and coarsest levels, the templates used and why others were not |
 
 The JSON holds the map's **corners and latitude/longitude box** (`corners`,
 `extent`), how they were found (`georeference`), the height settings
@@ -214,7 +218,7 @@ frame and its origin (`frame`, `geo`), triangle counts and any `notes`.
 | Placement | bilinear between the hini's four corners, row 0 north, column 0 west. Checked on a map against known towns, coasts and seas (town heights within about 10 m of the real ones, the seas below sea level). The corners are a quadrilateral, not the game's own projection, so expect some hundreds of metres of error in the middle of a large map. One map family's hini carries the corners of another map (they span a fraction of its real size); this is detected, and that family is placed instead by a landmark fit: towns and airfields of the game's own location databases (`*.ldfbin`) against their real positions, rms of a couple of kilometres (towns against the airfields named after them, and coordinates of the real places to about a kilometre); the JSON lists every landmark and its residual |
 | Water mask (`water.wtr`: four pyramid levels of tiles, each tile a table of 400 m blocks, each block land, full or partly water with its shape in a bit stream) | the container is read on every map (no byte left over on the files decoded in full); the shape inside a partly-water block is **not decoded**. Full blocks are water; in partly-water blocks a sample is water where the water map (`height_w.dat`, same codec as the heightmap) is above the ground, or, next to a lake, where the ground is no higher than the lake; land blocks are dry. That removes the marsh the water map alone reports as water. Rivers narrower than the output grid come out broken into pieces |
 | Town footprints (the decal meshes `textures.tini` lists: `towns.mesh`, `cities.mesh`, `city_*.mesh`, `roads_fields.mesh`, ...: 25.6 km tiles of flat textured triangles) | read on every map; the faces whose texture is a town, village or industrial ground are kept. Checked against the real towns on a few maps (a town on both banks of a river, a confluence). They are footprints: the game places the buildings at run time, and the files hold no buildings |
-| Airfields, bridges, buildings | **not read**: airfields are mission objects, buildings come from the game's own placement |
+| Buildings, bridges, airfield buildings (`data/Template/*.Group`: the mission editor's templates, loose text files) | the map files hold no buildings: towns, stations, airfields and bridges are mission objects, and the game ships them as editor templates. Read: `Block`, `Bridge` and `Ground` objects (position, turn, model); other objects (triggers, icons, vehicles, flags, taxi paths) are left out. A template goes with a map by name (map family, season) and only when at least half its objects lie inside the map's play area; only the objects inside are kept, and the same model within 1 m and 1 degree of another (templates overlap: a whole-map one and a towns one) once. Models (`.mgm` in `Graphics*.gtp`): the intact nodes (names `<level><state>...`: level of detail, 0 intact / 1 destroyed), each level a shape, finest first. Each object stands on the drawn ground under its origin (the template's height is one value per group, not the ground's); a town quarter on a slope keeps one height for its houses. Objects a template starts damaged are drawn intact (counted in `damagedInTemplates`). Not read: runways (ground decals), objects only missions add |
 | Forests (`forest_map.wtr`) | its blocks read the same way; nearly every block is "partly forest", so without the bit stream there is no exact forest outline. Drawn as colour on the ground: a full block in the map's far-forest colour (`forest_color.dds`), a part-covered one a quarter of it, softened across the 400 m block edges; no trees |
 | The ground's colour (`textures.tini`: `texture_map` = `texturemap.bmp`, one pixel per 800 m ground tile, its colour a key into `[textures_color]` = the tile's `.dds`; `orientation_map` turns tiles) | read on every Great Battles map: one image of at most 4096 pixels a side over the whole heightmap, each tile a few pixels wide, brightened by 2 (the tiles are stored at about half the brightness the game shows), less on a snow map so its brightest 1 % stay at or below 250 and the snow keeps its shading. The tile key is read as `"R G B"` or as nine digits (`"001000150"`). Fine detail, bump and road textures are not drawn. Korea: its archives hold no readable `textures.tini` or tile map, so its ground keeps one colour |
 

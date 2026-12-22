@@ -62,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="origin of the enu frame (a recording's geo); default: the map's centre")
     ex.add_argument("--no-water", action="store_true", help="leave the water out")
     ex.add_argument("--no-towns", action="store_true", help="leave the town footprints out")
+    ex.add_argument("--no-buildings", action="store_true",
+                    help="leave the buildings, bridges and airfield buildings (the editor templates' objects) out")
     ex.add_argument("--no-textures", action="store_true", help="leave the ground's colour image out")
     ex.add_argument("--skip-existing", action="store_true", help="leave maps whose .glb exists")
     mo = sub.add_parser("models", help="every aircraft, vehicle, gun and ship model as a local 3DHeat model pack")
@@ -131,10 +133,13 @@ def main(argv: list[str] | None = None) -> int:
             frame = args.frame if (m.hini and m.hini.corners()) else "game"
             rec = build(m, dest, max_grid=args.max_grid, frame=frame,
                         origin=tuple(args.origin) if args.origin else None, water=not args.no_water, towns=not args.no_towns,
-                        textures=not args.no_textures,
+                        textures=not args.no_textures, objects=not args.no_buildings,
                         log=lambda s: print(s, flush=True))
-            tris = sum(p.get("triangles", p.get("cells", 0) * 2) for p in rec["parts"].values())
-            print(f"ok {dest / (m.name + '.glb')} {tris} triangles ({rec['frame']['name']} frame)", flush=True)
+            b = rec["parts"].get("buildings") or {}
+            tris = sum(p.get("triangles", p.get("cells", 0) * 2) for k, p in rec["parts"].items() if k != "buildings")
+            extra = (f", buildings: {b['objects']} objects, {b['kinds']} kinds, {b['trianglesFinest']} triangles at finest"
+                     if b.get("objects") else "")
+            print(f"ok {dest / (m.name + '.glb')} {tris} triangles ({rec['frame']['name']} frame){extra}", flush=True)
         except Exception as e:
             failed += 1
             print(f"failed {m.name}: {type(e).__name__}: {e}", flush=True)

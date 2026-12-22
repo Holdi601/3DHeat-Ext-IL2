@@ -95,6 +95,17 @@ def test_seasons_of_one_map_are_one_level(game, tmp_path, capsys):
     assert meta["seasons"] == ["landscape_y_au", "landscape_y_su", "landscape_y_wi"]
 
 
+def test_a_maps_templates_are_its_sources(game):
+    """The editor templates holding a map's buildings: a changed template is a changed level."""
+    _seasons(game / "data" / "Maps2.gtp", "landscape_y_su", ["landscape_y_wi"])
+    (game / "data" / "Template").mkdir(parents=True, exist_ok=True)
+    tpl = game / "data" / "Template" / "Y_ALL.Group"
+    tpl.write_text("Group\n{\n}\n", encoding="cp1251")
+    maps = {m.id: m for m in SPEC.games[0].maps(game)}
+    assert maps["landscape_y_su"].sources[-1] == tpl
+    assert tpl not in maps["landscape_x"].sources
+
+
 def test_build_from_the_steam_manifest(game):
     steamapps = game.parent.parent
     (steamapps / "appmanifest_307960.acf").write_text(

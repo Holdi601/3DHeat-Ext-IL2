@@ -102,7 +102,16 @@ def maps_great_battles(root: Path) -> list[MapSource]:
             if src.affine:
                 src.notes.append(f"a landmark fit is attached: {len(src.affine['landmarks'])} towns and airfields of the "
                                  f"game's location databases against their real positions (rms {src.affine['rmsMetres']} m)")
+        src.root = root
         out.append(src)
+    # The buildings, bridges and airfield buildings: the editor templates that may hold each map's objects.
+    from . import templates
+
+    found = templates.find_templates(root)
+    if found:
+        by_map = templates.assign(found, [m.name for m in out])
+        for m in out:
+            m.templates = by_map.get(m.name, [])
     return out
 
 

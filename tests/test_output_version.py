@@ -5,7 +5,8 @@ from heat3d_ext_il2.standalone_spec import SPEC
 
 
 def test_older_outputs_are_outdated():
-    # maps and model packs of 0.8.0 (no ground colour on some maps, unit files v2) are written again by the app's extract
+    # maps of 0.11.0 and before (no buildings, bridges or airfield buildings) are written again by the app's extract
     for g in SPEC.games:
         assert older("0.8.0", g.output_version), g.key
-        assert not older("0.9.0", g.output_version), g.key
+        assert older("0.11.0", g.output_version), g.key
+        assert not older("0.12.0", g.output_version), g.key
