@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.1 (unreleased)
+
+- Buildings are textured: the object textures are read from the `Locations*.gtp` archives (`graphics/<folder>/textures/`),
+  in their summer copies on every map but a winter one, at most 512 pixels (1024 for the large atlases).
+- An object model's levels of detail are its level files (`10<name>.mgm`, `20<name>.mgm`; `01`, `11`, `21` the
+  destroyed states, never drawn), with the game's own hand-over distances from its `.txt` (`lod_errorN`). Every node
+  of a file is drawn: 0.12.0 chose nodes by the digits in their names and so dropped most of some town blocks.
+  A model with one file gets a simplified level (a quarter of its triangles, in colour).
+- Bridges, buildings and other models in `Locations*.gtp` and `Sky.gtp` are found (0.12.0 looked in `Graphics*.gtp` only).
+- Level output version 0.12.1.
+
 ## 0.12.0 (unreleased)
 
 - Levels carry the maps' buildings, town quarters, bridges and airfield buildings: the objects of the game's

@@ -9,4 +9,5 @@ def test_older_outputs_are_outdated():
     for g in SPEC.games:
         assert older("0.8.0", g.output_version), g.key
         assert older("0.11.0", g.output_version), g.key
-        assert not older("0.12.0", g.output_version), g.key
+        assert older("0.12.0", g.output_version), g.key  # buildings untextured, without their levels
+        assert not older("0.12.1", g.output_version), g.key

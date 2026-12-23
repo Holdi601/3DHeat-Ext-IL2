@@ -15,8 +15,8 @@ from test_il2 import _source
 from test_textures import dds, flat
 from heat3d_ext_il2 import templates as tpl
 from heat3d_ext_il2.level import bilinear_latlon, build, tangent
-from heat3d_ext_il2.levelobjects import kind_distances, lod_state, model_shapes, yaw_quaternions
-from heat3d_ext_il2 import mgm
+from heat3d_ext_il2.levelobjects import (LOD_FOCAL_PX, ObjectModels, dds_side, kind_distances, lod_distances,
+                                         lod_errors, lod_file_name, yaw_quaternions)
 
 GROUP = r"""Group
 {
@@ -190,61 +190,117 @@ def _box(c, size):
     return v, f[:, ::-1]
 
 
-def _house() -> bytes:
-    """A 10 m long (x, its front), 4 m high, 6 m wide house; its ruin (`01`) and its far shape (`10`)."""
+def _model(*nodes) -> bytes:
+    """A model of boxes: (node name, centre, size)."""
     root = synth_mgm.Node("Scene Root")
-    body = synth_mgm.Node("00_body", root)
-    body.mesh = _box((0, 2, 0), (10, 4, 6))
-    ruin = synth_mgm.Node("01_body_ruin", root)
-    ruin.mesh = _box((0, 0.5, 0), (10, 1, 6))
-    far = synth_mgm.Node("10_body", root)
-    far.mesh = _box((0, 2, 0), (10, 4, 6))
-    smoke = synth_mgm.Node("00_smoke", root)
-    smoke.mesh = _box((0, 8, 0), (1, 1, 1))
+    for name, c, size in nodes:
+        synth_mgm.Node(name, root).mesh = _box(c, size)
     return synth_mgm.build(root, [])
 
 
-def _bridge() -> bytes:
+def _dome() -> bytes:
+    """A half sphere of 800 triangles: enough to simplify."""
     root = synth_mgm.Node("Scene Root")
-    deck = synth_mgm.Node("Bridge", root)
-    deck.mesh = _box((0, 1, 0), (40, 2, 8))
+    n = synth_mgm.Node("00dome", root)
+    th, ph = np.meshgrid(np.linspace(0, np.pi / 2, 11), np.linspace(0, 2 * np.pi, 41), indexing="ij")
+    v = np.stack([np.cos(ph) * np.sin(th), np.cos(th), np.sin(ph) * np.sin(th)], -1).reshape(-1, 3) * 5
+    r, c = np.meshgrid(np.arange(10), np.arange(40), indexing="ij")
+    a = (r * 41 + c).ravel()
+    f = np.concatenate([np.stack([a, a + 1, a + 41], 1), np.stack([a + 1, a + 42, a + 41], 1)])
+    n.mesh = (v, f)
     return synth_mgm.build(root, [])
 
 
-def test_model_shapes_intact_levels_finest_first():
-    shapes = model_shapes(mgm.read(_house()))
-    assert len(shapes) == 2 and [sum(len(p.f) for p in s) for s in shapes] == [12, 12]
-    v = shapes[0][0].v
-    assert v.min(0).tolist() == pytest.approx([-5, 0, -3]) and v.max(0).tolist() == pytest.approx([5, 4, 3])
+HOUSE_TXT = (b"lod_error1=3\t//reference sphere size (when it will be less than 13 pixels on screen - LOD will be shown)"
+             b"\r\nlod_error2=10\r\n")
+
+
+def _files(texture: bool = False) -> tuple[dict, dict]:
+    """An install's object models as the game files them: the finest `<name>.mgm`, its coarser `10<name>.mgm`, its
+    ruin `01<name>.mgm` (never drawn), its `.txt`. The house's node names carry digits of a destroyed state (`21`),
+    as some of the game's town blocks do: they are drawn all the same."""
+    files = {"/graphics/blocks/house.mgm": _model(("00_body", (0, 2, 0), (10, 4, 6)),
+                                                   ("21_detail", (0, 4.5, 0), (2, 1, 2)),
+                                                   ("00_smoke", (0, 8, 0), (1, 1, 1))),
+             "/graphics/blocks/10house.mgm": _model(("10_body", (0, 2, 0), (10, 4, 6))),
+             "/graphics/blocks/01house.mgm": _model(("01_ruin", (0, 0.5, 0), (10, 1, 6))),
+             "/graphics/blocks/house.txt": HOUSE_TXT,
+             "/graphics/bridges/br.mgm": _model(("Bridge", (0, 1, 0), (40, 2, 8))),
+             "/graphics/buildings/dome.mgm": _dome()}
+    loc = {}
+    if texture:
+        loc["/graphics/blocks/textures/skin.dds"] = dds([flat(16, (200, 120, 40, 255))])
+        loc["/graphics/blocks/textures/skin_su.dds"] = dds([flat(16, (40, 160, 40, 255))])
+    return files, loc
+
+
+class _Bytes:
+    """An archive entry stand-in."""
+
+    def __init__(self, data: bytes, name: str = ""):
+        self.data = data
+        self.name = name
+
+    def read(self, limit=None):
+        return self.data if limit is None else self.data[:limit]
+
+
+def _entries(*dicts) -> dict:
+    return {k.strip("/"): _Bytes(v, k) for d in dicts for k, v in d.items()}
+
+
+def test_lod_files_and_distances():
+    assert lod_file_name("10village") == (1, 0, "village") and lod_file_name("21x") == (2, 1, "x")
+    assert lod_file_name("village") is None and lod_file_name("10") is None
+    assert lod_errors(HOUSE_TXT.decode()) == {1: 3.0, 2: 10.0}
+    d = lod_distances({1: 3.0, 2: 10.0}, [0, 1, 2], 20.0)
+    assert d == [pytest.approx(3 * LOD_FOCAL_PX / 13, abs=0.01), pytest.approx(10 * LOD_FOCAL_PX / 13, abs=0.01)]
+    assert lod_distances({}, [0, 1], 20.0) == kind_distances(20.0, 2)
+    assert dds_side(dds([flat(32, (0, 0, 0, 255))])[:32]) == 32
+
+
+def test_model_chain_from_its_level_files():
+    files, _ = _files()
+    om = ObjectModels(None, textured=False, entries=_entries(files))
+    shapes, names, dists = om.chain("graphics/blocks/house.mgm")
+    # the finest file whole (its `21` node too), the smoke left out; then the coarser file; the ruin never
+    assert names == ["lod0", "lod1"] and [sum(len(p.f) for p in s) for s in shapes] == [24, 12]
+    assert dists == [pytest.approx(3 * LOD_FOCAL_PX / 13, abs=0.01)]
+    v = np.concatenate([p.v for p in shapes[0]])
+    assert v.min(0).tolist() == pytest.approx([-5, 0, -3]) and v.max(0).tolist() == pytest.approx([5, 5, 3])
     # faces counter-clockwise from outside: the top's normal points up
-    p = shapes[0][0]
-    tri = p.v[p.f]
-    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-    top = tri[:, :, 1].min(1) > 3.9
-    assert (n[top][:, 1] > 0).all()
-    assert len(model_shapes(mgm.read(_bridge()))) == 1
+    for p in shapes[0]:
+        tri = p.v[p.f]
+        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        top = tri[:, :, 1].min(1) >= tri[:, :, 1].max() - 1e-4
+        assert top.sum() == 2 and (n[top][:, 1] > 0).all()
+    # one shape of 12 triangles: nothing worth simplifying
+    assert om.chain("graphics/bridges/br.mgm")[1] == ["lod0"]
+    # one shape of 800: a simplified level, coloured per vertex, with a distance
+    shapes, names, dists = om.chain("graphics/buildings/dome.mgm")
+    assert names == ["lod0", "simplified"] and len(dists) == 1
+    t = [sum(len(p.f) for p in s) for s in shapes]
+    assert t[0] == 800 and t[1] <= 0.4 * 800 and shapes[1][0].colour.shape == (len(shapes[1][0].v), 3)
+    assert om.chain("graphics/blocks/nothing.mgm") == ([], [], None) and om.missing == ["graphics/blocks/nothing.mgm"]
 
 
-def test_lod_state_and_distances():
-    class N:
-        def __init__(self, name):
-            self.name = name
-
-    assert lod_state([N("21_wall"), N("Scene Root")]) == (2, 1)
-    assert lod_state([N("wall"), N("10_house")]) == (1, 0)
-    assert lod_state([N("wall")]) == (None, 0)
-    d = kind_distances(20.0, 3)
-    assert len(d) == 2 and d[0] < d[1]
+def test_a_winter_map_draws_the_plain_texture():
+    files, loc = _files(texture=True)
+    for winter, rgb in ((False, (40, 160, 40)), (True, (200, 120, 40))):
+        om = ObjectModels(None, entries=_entries(files, loc), winter=winter)
+        shapes, _n, _d = om.chain("graphics/blocks/house.mgm")
+        _key, img, alpha = om.image("graphics/blocks/house.mgm", shapes[0][0].slot)
+        assert img[0, 0, :3].tolist() == list(rgb) and alpha == "OPAQUE"
 
 
 def _install(tmp_path, group: str = GROUP, texture: bool = False):
     root = tmp_path / "IL-2"
     (root / "data" / "Template").mkdir(parents=True)
     (root / "data" / "Template" / "Xmap_ALL.Group").write_bytes(group.encode("cp1251"))
-    files = {"/graphics/blocks/house.mgm": _house(), "/graphics/bridges/br.mgm": _bridge()}
-    if texture:
-        files["/graphics/blocks/house/textures/skin.dds"] = dds([flat(16, (200, 120, 40, 255))])
+    files, loc = _files(texture)
     (root / "data" / "Graphics.gtp").write_bytes(synth.gtp(files))
+    if loc:  # the object textures are in the locations archives
+        (root / "data" / "Locations3.gtp").write_bytes(synth.gtp(loc))
     return root
 
 
@@ -261,6 +317,12 @@ def _floats(doc, binary, acc_index):
     view = doc["bufferViews"][acc["bufferView"]]
     width = {"VEC2": 2, "VEC3": 3, "VEC4": 4, "SCALAR": 1}[acc["type"]]
     return np.frombuffer(binary, "<f4", acc["count"] * width, view["byteOffset"]).reshape(acc["count"], width)
+
+
+def _bytes(doc, binary, acc_index):
+    acc = doc["accessors"][acc_index]
+    view = doc["bufferViews"][acc["bufferView"]]
+    return np.frombuffer(binary, np.uint8, acc["count"] * 4, view["byteOffset"]).reshape(acc["count"], 4)
 
 
 def _rotate(q, v):
@@ -285,13 +347,14 @@ def test_objects_placed_where_the_template_says_game_frame(tmp_path):
     b = rec["parts"]["buildings"]
     assert b["objects"] == 3 and b["kinds"] == 2 and b["duplicates"] == 1 and b["outside"] == 1
     assert b["notDrawn"] == 1  # the apron's model is not in the archives
-    assert b["trianglesFinest"] == 12 * 2 + 12 and b["damagedInTemplates"] == 1
+    assert b["trianglesFinest"] == 24 * 2 + 12 and b["damagedInTemplates"] == 1 and b["lodChains"] == 1
     assert "EXT_mesh_gpu_instancing" in doc["extensionsUsed"]
     house = next(n for n in doc["nodes"] if n["name"] == "props:house")
     ex = house["extras"]
     assert ex["kind"] == "house" and ex["family"] == "buildings" and ex["source"] == "blocks"
-    assert ex["levels"] == ["lod0", "lod1"] and ex["triangles"] == [12, 12] and ex["count"] == 2
-    assert ex["drawAs"] == "structure" and ex["height"] == pytest.approx(4.0) and len(ex["lodDistances"]) == 1
+    assert ex["levels"] == ["lod0", "lod1"] and ex["triangles"] == [24, 12] and ex["count"] == 2
+    assert ex["drawAs"] == "structure" and ex["height"] == pytest.approx(5.0)
+    assert ex["lodDistances"] == [pytest.approx(3 * LOD_FOCAL_PX / 13, abs=0.01)]  # the game's lod_error1
     assert len(ex["lods"]) == 1 and doc["meshes"][ex["lods"][0]]["name"] == "house lod1"
     att = house["extensions"]["EXT_mesh_gpu_instancing"]["attributes"]
     t = _floats(doc, binary, att["TRANSLATION"])
@@ -346,11 +409,14 @@ def test_objects_left_out_and_textured(tmp_path):
     assert "TEXCOORD_0" in prim["attributes"] and "COLOR_0" in prim["attributes"]
     tex = doc["materials"][prim["material"]]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
     assert doc["samplers"][doc["textures"][tex]["sampler"]]["wrapS"] == 10497  # repeats
-    # the bridge names the same texture (found by its name elsewhere under graphics/): one image for both
-    assert rec["parts"]["buildings"]["images"] == 1 and len(doc["images"]) == 1
+    # the house is drawn in the summer copy beside its texture (graphics/blocks/textures/, a locations archive)
+    col = _bytes(doc, _b, prim["attributes"]["COLOR_0"])
+    assert col[0, :3].tolist() == pytest.approx([5, 89, 5], abs=3)  # (40, 160, 40) sRGB, as linear bytes
+    # the bridge names the same texture, found by its name under graphics/ (no summer copy beside it there)
+    assert rec["parts"]["buildings"]["images"] == 2 and len(doc["images"]) == 2
     bridge = next(n for n in doc["nodes"] if n["name"] == "props:br")
     bprim = doc["meshes"][bridge["mesh"]]["primitives"][0]
-    assert doc["materials"][bprim["material"]]["pbrMetallicRoughness"]["baseColorTexture"]["index"] == tex
+    assert "baseColorTexture" in doc["materials"][bprim["material"]]["pbrMetallicRoughness"]
 
 
 def test_objects_without_their_texture_take_its_colour(tmp_path):

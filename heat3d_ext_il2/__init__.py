@@ -5,4 +5,4 @@ the user's own install. Standalone; nothing of it is imported by the other
 3DHeat tools.
 """
 
-__version__ = "0.12.0"
+__version__ = "0.12.1"

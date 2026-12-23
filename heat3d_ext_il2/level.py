@@ -224,7 +224,10 @@ def _add_objects(src, kinds_out, record, notes, heights, rows, cols, h, w, cell,
         def horizontal(x, z):
             return np.asarray(x, np.float64), np.asarray(z, np.float64)
 
-    models = lo.ObjectModels(src.root, textured=textures)
+    from .templates import folder_words
+
+    # a winter map draws the plain textures, every other season their summer copies
+    models = lo.ObjectModels(src.root, textured=textures, winter=folder_words(src.name)[1] == "wi")
     kinds, images, counts = lo.make_kinds(objs, models, horizontal,
                                           lambda x, z: _ground_at(heights, rows, cols, h, cell, x, z), log=log)
     kinds_out[:] = [kinds, images]
