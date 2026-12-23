@@ -2,6 +2,9 @@
 
 ## 0.12.2 (unreleased)
 
+- An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as
+  installed: the map fails with "<file>: empty or broken glTF, not installed", and the status shows such a
+  file already in the levels folder as `changed`, so the program offers to extract it again.
 - Bridges are turned along their span: a bridge's `YOri` is the heading of its span (model z), a quarter turn on
   from the front (model x) that a block's `YOri` gives. 0.12.0 and 0.12.1 laid every bridge along its river.
   Measured on the maps: bridge spans against the river's direction, end-to-end spans and blocks, deck height
