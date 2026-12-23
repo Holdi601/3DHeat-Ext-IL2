@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.3 (unreleased)
+
+- Buildings, town blocks and bridges stand upright on the ground. Most of the game's building models store their
+  vertices in the model's frame already, and drawing them through their node matrices as well laid them on their
+  side and scattered the houses of a town block up to some hundred metres above and below the ground. Each node is
+  now drawn the way it is stored, told apart by the node's box (in the model's frame). Bridges need no quarter turn
+  any more: their span is model x like a block's front, so the 0.12.2 bridge turn is gone (bridges keep their
+  heading and now stand upright as well).
+- Model chunks of more than 65535 vertices have 32-bit indices; they were read as 16-bit (garbled triangles in the
+  largest town blocks and bridges, and in the few unit models with such chunks).
+- Level output version 0.12.3.
+
 ## 0.12.2 (unreleased)
 
 - An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as

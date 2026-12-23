@@ -16,10 +16,13 @@ names only. Each kind's shapes are the finest file and its intact coarser files.
 that level; at LOD_FOCAL_PX that is lod_error * LOD_FOCAL_PX / 13 metres away (`lodDistances`). A model with one
 shape only gets a coarser one by simplification (SIMPLIFIED, drawn in colour).
 
+**Shapes.** Most building, town block and bridge nodes hold their vertices in the model's frame already, others (and
+every unit's) in the node's own frame (`mgm.py`, `mgm.in_model_frame`): each node is drawn the way it is stored.
+
 **Placement.** An object's model is turned about the vertical by its YOri (degrees from the game's north towards
-its east, the model's front along its x), stands on the level's own ground (the drawn grid's height under its
-origin) and is placed in the level's frame by the same conversion as the ground: in the `enu` frame its turn
-also takes the local direction of the game's north there.
+its east, the model's front along its x; a bridge's span is its x as well), stands on the level's own ground (the
+drawn grid's height under its origin) and is placed in the level's frame by the same conversion as the ground: in
+the `enu` frame its turn also takes the local direction of the game's north there.
 
 **Colour.** The materials' textures (a chunk names `<stem>.tga` or `.psd`) are the `.dds` of the same stem in
 `graphics/<folder>/textures/` (blocks, buildings, bridges, grounds), held in the `Locations*.gtp` archives; a
@@ -126,9 +129,12 @@ def _lineage(n):
 
 
 def model_shape(model: mgm.Model, mats=None) -> list[Prim]:
-    """One model file's triangles in its own frame (x front, y up, z right, metres), effects left out."""
+    """One model file's triangles in its own frame (x front, y up, z right, metres), effects left out. A node
+    stored in the model's frame (`mgm.in_model_frame`: most town blocks, houses and bridges) is drawn as stored, moved
+    only by its animation's pose against its rest; any other through its offset and matrices."""
     anim, shown = mgm.pose(model, {})
     world = mgm.world_matrices(model, anim)
+    rest = mgm.world_matrices(model) if anim else world
     cache: dict = {}
     out: list[Prim] = []
     for n in model.nodes:
@@ -137,10 +143,20 @@ def model_shape(model: mgm.Model, mats=None) -> list[Prim]:
         line = list(_lineage(n))
         if any(not shown.get(id(x), True) for x in line) or any(_SKIP.search(x.name or "") for x in line):
             continue
-        mesh = mgm.node_mesh(model, n, cache, uv=mats is not None)
+        mesh = mgm.node_mesh(model, n, cache, uv=mats is not None, offset=False)
         if mesh is None:
             continue
-        v = (np.c_[mesh[0], np.ones(len(mesh[0]))] @ world[id(n)])[:, :3]
+        h = np.c_[mesh[0], np.ones(len(mesh[0]))]
+        if not mgm.in_model_frame(n, mesh[0], rest[id(n)]):
+            v = (h @ n.offset @ world[id(n)])[:, :3]
+        elif world[id(n)] is rest[id(n)] or np.allclose(world[id(n)], rest[id(n)]):
+            v = mesh[0]
+        else:
+            # posed: back to the node's own frame through its rest, out again through its pose
+            try:
+                v = (h @ np.linalg.inv(n.offset @ rest[id(n)]) @ n.offset @ world[id(n)])[:, :3]
+            except np.linalg.LinAlgError:
+                v = mesh[0]
         f = np.asarray(mesh[1])[:, ::-1]  # the game's front faces are clockwise
         uv, slot = None, -1
         if mats is not None:
@@ -408,9 +424,6 @@ def make_kinds(objs: tpl.Objects, models: ObjectModels, horizontal, ground, imag
     # the level's turn of the game's north there (+y up); the model's front at YOri degrees east of it
     north = np.arctan2(-(np.asarray(nz) - pz), np.asarray(nx) - px)
     phi = north - np.radians(objs.ori[:, 1])
-    # a bridge's YOri is the heading of its span (model z), a quarter turn on from the blocks' front (model x):
-    # measured on the maps' rivers, banks and end-to-end spans
-    phi = phi + np.where(objs.kind == "bridges", np.pi / 2, 0.0)
     y = ground(x, z)
     pos = np.stack([np.asarray(px, np.float64), np.asarray(y, np.float64), np.asarray(pz, np.float64)], 1)
     quats = yaw_quaternions(phi)

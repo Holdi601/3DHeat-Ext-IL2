@@ -373,10 +373,10 @@ def test_objects_placed_where_the_template_says_game_frame(tmp_path):
     bridge = next(n for n in doc["nodes"] if n["name"] == "props:br")
     assert bridge["extras"]["source"] == "bridges" and bridge["extras"]["levels"] == ["lod0"]
     assert "lodDistances" not in bridge["extras"] and bridge["extras"]["lods"] == []
-    # a bridge's YOri (45) is the heading of its span, model z: north-east; its model x points north-west
+    # a bridge's YOri (45) is the heading of its span, model x (as the blocks' front): north-east
     rb = _floats(doc, binary, bridge["extensions"]["EXT_mesh_gpu_instancing"]["attributes"]["ROTATION"])[0]
-    assert _rotate(rb, np.array([0, 0, 1.0])) == pytest.approx([0.5 ** 0.5, 0, 0.5 ** 0.5], abs=1e-6)
-    assert _rotate(rb, np.array([1.0, 0, 0])) == pytest.approx([0.5 ** 0.5, 0, -(0.5 ** 0.5)], abs=1e-6)
+    assert _rotate(rb, np.array([1.0, 0, 0])) == pytest.approx([0.5 ** 0.5, 0, 0.5 ** 0.5], abs=1e-6)
+    assert _rotate(rb, np.array([0, 1.0, 0])) == pytest.approx([0, 1, 0], abs=1e-6)
 
 
 def test_objects_in_the_enu_frame_sit_on_the_ground(tmp_path):
@@ -446,3 +446,90 @@ def test_template_of_another_map_is_not_used(tmp_path):
 def test_yaw_quaternions_turn_about_up():
     q = yaw_quaternions(np.array([np.pi / 2]))[0]
     assert _rotate(q, np.array([1.0, 0, 0])) == pytest.approx([0, 0, -1], abs=1e-9)
+
+
+# --- nodes stored in the model's frame (town blocks, houses, bridges) ------------------------------------------------
+
+#: The game's root axis turn: its Z-up node frame to the model's Y-up frame (row vectors).
+_AXES = np.array([[0, 0, -1, 0], [-1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+
+
+def _bounds(v) -> list:
+    v = np.asarray(v, float)
+    return [*v.max(0), *v.min(0)]
+
+
+def _block(anim_key=None):
+    """A town block as the game stores one: the root's axis turn, a house whose vertices are in the model's frame
+    already (its pivot written in the Z-up node frame: 135 m along node x is 135 m along model -z), a shed in its
+    own frame and a node without a box (drawn through the matrices, as before boxes were read)."""
+    root = synth_mgm.Node("Scene Root", local=_AXES.copy())
+    house = synth_mgm.Node("00n5City12_12", root, local=synth_mgm.mat((135.0, -8.0, 0.0)))
+    hv, hf = _box((8.0, 2.5, -135.0), (6.0, 5.0, 10.0))
+    house.mesh, house.box = (hv, hf), _bounds(hv)
+    shed = synth_mgm.Node("00shed", root, local=synth_mgm.mat((0.0, 20.0, 0.0)))
+    sv, sf = _box((0.0, 0.0, 1.5), (4.0, 2.0, 3.0))  # its own frame: z up
+    shed.mesh = (sv, sf)
+    shed.box = _bounds((np.c_[sv, np.ones(8)] @ shed.local @ _AXES)[:, :3])
+    old = synth_mgm.Node("00old", root)
+    old.mesh = _box((0.0, 0.0, 1.0), (2.0, 2.0, 2.0))
+    anims = [] if anim_key is None else [(5, [(house, [(0.0, True, anim_key, (0, 0, 0, 1), (1, 1, 1))])])]
+    return synth_mgm.build(root, anims), hv, sv
+
+
+def test_nodes_stored_in_the_model_frame_are_drawn_as_stored():
+    from heat3d_ext_il2 import mgm
+    from heat3d_ext_il2.levelobjects import model_shape
+
+    data, hv, sv = _block()
+    m = mgm.read(data)
+    by = {n.name: n for n in m.nodes}
+    assert by["00n5City12_12"].box == pytest.approx(tuple(_bounds(hv)))
+    world = mgm.world_matrices(m)
+    cache: dict = {}
+    stored = {k: mgm.node_mesh(m, by[k], cache, offset=False)[0] for k in ("00n5City12_12", "00shed", "00old")}
+    assert mgm.in_model_frame(by["00n5City12_12"], stored["00n5City12_12"], world[id(by["00n5City12_12"])])
+    assert not mgm.in_model_frame(by["00shed"], stored["00shed"], world[id(by["00shed"])])
+    assert not mgm.in_model_frame(by["00old"], stored["00old"], world[id(by["00old"])])  # no box
+    prims = dict(zip([n.name for n in m.nodes if n.chunk is not None and n.ni], model_shape(m)))
+    house, shed, old = prims["00n5City12_12"], prims["00shed"], prims["00old"]
+    # the house as stored: upright on the ground, 135 m along -z; through the matrices as well it would lie on its
+    # side 135 m below the ground
+    assert np.asarray(house.v, float).min(0) == pytest.approx([5.0, 0.0, -140.0], abs=1e-5)
+    assert np.asarray(house.v, float).max(0) == pytest.approx([11.0, 5.0, -130.0], abs=1e-5)
+    wrong = (np.c_[hv, np.ones(8)] @ world[id(by["00n5City12_12"])])[:, :3]
+    assert wrong[:, 1].min() < -100
+    # the shed through its matrices: 4 x 3 x 2 m, standing (z up in its frame is y up in the model's), 20 m along -x
+    assert np.asarray(shed.v, float).min(0) == pytest.approx([-21.0, 0.0, -2.0], abs=1e-5)
+    assert np.asarray(shed.v, float).max(0) == pytest.approx([-19.0, 3.0, 2.0], abs=1e-5)
+    assert np.asarray(old.v, float).min(0) == pytest.approx([-1.0, 0.0, -1.0], abs=1e-5)
+
+
+def test_a_posed_node_stored_in_the_model_frame_moves_by_its_pose_only():
+    from heat3d_ext_il2 import mgm
+    from heat3d_ext_il2.levelobjects import model_shape
+
+    # a key 1 m along the node's z (its up): the house rises 1 m, nothing else changes
+    data, hv, _ = _block(anim_key=(0.0, 0.0, 1.0))
+    m = mgm.read(data)
+    house = dict(zip([n.name for n in m.nodes if n.chunk is not None and n.ni], model_shape(m)))["00n5City12_12"]
+    assert np.asarray(house.v, float).min(0) == pytest.approx([5.0, 1.0, -140.0], abs=1e-4)
+    assert np.asarray(house.v, float).max(0) == pytest.approx([11.0, 6.0, -130.0], abs=1e-4)
+
+
+def test_a_chunk_of_more_than_65535_vertices_has_32_bit_indices():
+    from heat3d_ext_il2 import mgm
+
+    root = synth_mgm.Node("Scene Root")
+    n = synth_mgm.Node("00big", root)
+    k = 70_000
+    v = np.c_[np.arange(k) * 0.01, np.zeros(k), np.zeros(k)]
+    v[k - 1] = (0.0, 9.0, 0.0)
+    f = np.array([[0, 1, 2], [k - 3, k - 2, k - 1], [k - 1, 0, 1]])
+    n.mesh = (v, f)
+    m = mgm.read(synth_mgm.build(root, []))
+    assert mgm.index_size(m.chunks[0]) == 4
+    got, faces = mgm.node_mesh(m, next(x for x in m.nodes if x.name == "00big"), {})
+    assert len(faces) == 3
+    assert got[faces].reshape(-1, 3) == pytest.approx(v[f].reshape(-1, 3), abs=1e-3)
+    assert got[:, 1].max() == pytest.approx(9.0)

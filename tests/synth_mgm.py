@@ -51,6 +51,7 @@ class Node:
         self.helper = helper
         self.children = []
         self.mesh = None  # (verts, faces)
+        self.box = None  # (largest x y z, smallest x y z) in the model's frame; None writes zeros (no box)
         self.chunk = None
         self.vrel = self.irel = 0
         if parent is not None:
@@ -58,7 +59,8 @@ class Node:
 
 
 def build(root: Node, anims: list, stride: int = 36) -> bytes:
-    """anims: [(arg, [(node, [(t, shown, pos, quat_xyzw_as_written, scale)])])]."""
+    """anims: [(arg, [(node, [(t, shown, pos, quat_xyzw_as_written, scale)])])]. Indices are 16-bit, 32-bit when the
+    chunk has more than 65535 vertices (as the game writes them)."""
     nodes = []
 
     def walk(n):
@@ -72,10 +74,11 @@ def build(root: Node, anims: list, stride: int = 36) -> bytes:
     meshed = [n for n in nodes if n.mesh is not None]
     # one chunk for every mesh, vertices and indices one after another
     verts, idx, voff = [], [], 0
+    wide = sum(len(n.mesh[0]) for n in meshed) > 0xFFFF
     for n in meshed:
         v, f = n.mesh
         n.vrel = voff * stride
-        n.irel = len(idx) * 2
+        n.irel = len(idx) * (4 if wide else 2)
         idx.extend((np.asarray(f).reshape(-1) + voff).tolist())
         verts.append(np.asarray(v, np.float32))
         voff += len(v)
@@ -85,7 +88,8 @@ def build(root: Node, anims: list, stride: int = 36) -> bytes:
 
     def node_body(n):
         def body():
-            out = struct.pack("<I", n.index) + _s(n.name) + struct.pack("<6f", *([0.0] * 6))
+            box = n.box if n.box is not None else [0.0] * 6
+            out = struct.pack("<I", n.index) + _s(n.name) + struct.pack("<6f", *box)
             out += NULL if n.parent is None else w.ref("node", n.parent, node_body(n.parent))
             out += struct.pack("<I", 0x80000001 if n.helper else (0 if n.mesh is not None else 1))
             out += struct.pack("<16f", *n.local.reshape(-1)) + struct.pack("<I", 0)
@@ -150,7 +154,7 @@ def build(root: Node, anims: list, stride: int = 36) -> bytes:
                           for v in verts)
         VOFF[0] = len(head)
         IOFF[0] = len(head) + len(vbytes)
-    body_parts = [head, vbytes, np.asarray(idx, "<u2").tobytes()]
+    body_parts = [head, vbytes, np.asarray(idx, "<u4" if wide else "<u2").tobytes()]
     return b"".join(body_parts)
 
 

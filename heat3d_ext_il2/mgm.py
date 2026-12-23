@@ -14,7 +14,8 @@ first reached and only named after that:
 - **Model**: the root node; u32 count and that many (u32 argument,
   animation); u32 count and that many chunks; then the vertex and index
   data, which fill the rest of the file.
-- **Node**: u32 index, name, 6 floats (a box), the parent node, u32 kind
+- **Node**: u32 index, name, 6 floats (its geometry's box in the model's
+  frame: the largest x, y, z, then the smallest), the parent node, u32 kind
   (bit 31: a helper point, no geometry), a 4x4 float matrix (the node's own
   transform against its parent, row vectors), u32, a second 4x4 matrix (the
   geometry's offset from the node: applied to its own vertices only), 12 u32
@@ -28,7 +29,8 @@ first reached and only named after that:
   vertices and the indices, a byte, u32 vertex size, u32 count and that many
   nodes (the nodes drawn from it), u32 count and that many (node index, place)
   pairs, u32 count and that many bone nodes (a skinned chunk's; 0 for others). A vertex starts with its position (3 floats); indices are
-  16-bit and count from the chunk's first vertex, three to a triangle.
+  16-bit (32-bit in a chunk of more than 65535 vertices) and count from the
+  chunk's first vertex, three to a triangle.
 - **Animation**: u32 track count; per track a u32 (low 24 bits: the node
   index, the top byte the key form) and u32 byte length of its keys. Form 1:
   36-byte keys (float time 0..1, three bytes of which the third is 1 when the
@@ -42,6 +44,17 @@ first reached and only named after that:
 
 The model's own frame (after the root node's matrix) is x forward, y up and
 z right, in metres, about the unit's origin.
+
+**Two ways to store vertices.** A unit's (aircraft, vehicle) vertices are in
+their node's own frame: the offset, the node's matrix and its parents' (the
+root's axis turn last) take them to the model's frame. Most buildings, town
+blocks and bridges store theirs in the model's frame already (the matrices
+then only say where the node's pivot is); drawn through the matrices as well,
+such a node lands turned a quarter over and far from its place. Which way a
+node is stored is written nowhere directly; its box is in the model's frame,
+so it is the stored vertices' bounds for the second way and the transformed
+ones' for the first (`in_model_frame`). A node with an empty box counts as the
+first way.
 """
 
 from __future__ import annotations
@@ -81,6 +94,7 @@ class Node:
     name: str = ""
     parent: "Node | None" = None
     kind: int = 0
+    box: tuple = (0.0,) * 6  # its geometry's bounds in the model's frame: largest x y z, smallest x y z
     local: np.ndarray = None  # 4x4, row vectors
     offset: np.ndarray = None  # 4x4, the geometry's own offset
     arg: int = 0
@@ -190,7 +204,7 @@ class _Reader:
     def node(self, o: Node) -> None:
         o.index = self.u32()
         o.name = self.string()
-        self.floats(6)
+        o.box = self.floats(6)
         o.parent = self.ref(_NODE)
         o.kind = self.u32()
         o.local = np.array(self.floats(16), np.float64).reshape(4, 4)
@@ -429,23 +443,30 @@ def chunk_uvs(model: Model, c: Chunk) -> np.ndarray | None:
     return uv
 
 
-def node_mesh(model: Model, n: Node, cache: dict, uv: bool = False):
-    """A node's own triangles: (vertices in the node's frame after its offset, faces), or None. With `uv`, a third
-    item: each vertex's base-colour UV (None where the chunk has none)."""
+def index_size(c: Chunk) -> int:
+    """Bytes per index of a chunk: 4 when it has more vertices than 16 bits count, else 2."""
+    return 4 if c.nv > 0xFFFF else 2
+
+
+def node_mesh(model: Model, n: Node, cache: dict, uv: bool = False, offset: bool = True):
+    """A node's own triangles: (vertices in the node's frame after its offset, faces), or None; without `offset`
+    the vertices as stored. With `uv`, a third item: each vertex's base-colour UV (None where the chunk has none)."""
     c = n.chunk
     if c is None or not n.ni or not n.nv:
         return None
     pos = cache.get(id(c))
     if pos is None:
         pos = cache[id(c)] = chunk_positions(model, c)
+    size = index_size(c)
     start = c.ioff + n.irel
-    if start + 2 * n.ni > len(model.data):
+    if start + size * n.ni > len(model.data):
         return None
-    idx = np.frombuffer(model.data, "<u2", n.ni - n.ni % 3, start).astype(np.int64)
+    idx = np.frombuffer(model.data, "<u4" if size == 4 else "<u2", n.ni - n.ni % 3, start).astype(np.int64)
     if not len(idx) or idx.max() >= len(pos):
         return None
     used, inv = np.unique(idx, return_inverse=True)
-    v = np.c_[pos[used], np.ones(len(used))] @ n.offset
+    v = np.c_[pos[used], np.ones(len(used))]
+    v = v @ n.offset if offset else v
     if not uv:
         return v[:, :3], inv.reshape(-1, 3)
     key = ("uv", id(c))
@@ -453,6 +474,22 @@ def node_mesh(model: Model, n: Node, cache: dict, uv: bool = False):
         cache[key] = chunk_uvs(model, c)
     uvs = cache[key]
     return v[:, :3], inv.reshape(-1, 3), (uvs[used] if uvs is not None else None)
+
+
+def _box_miss(box: np.ndarray, v: np.ndarray) -> float:
+    return float(max(np.abs(box[:3] - v.max(0)).max(), np.abs(box[3:] - v.min(0)).max()))
+
+
+def in_model_frame(n: Node, stored: np.ndarray, world: np.ndarray) -> bool:
+    """Whether a node's vertices (`stored`: as the file holds them, before its offset) are in the model's frame
+    already: its box is nearer their bounds than the bounds of the same vertices through its offset and `world`
+    (its rest transform to the model's frame). False for an empty or unreadable box."""
+    box = np.asarray(n.box, np.float64)
+    if len(stored) == 0 or box.shape != (6,) or not np.isfinite(box).all() or (box[:3] < box[3:]).any() \
+            or not np.abs(box).any():
+        return False
+    moved = (np.c_[stored, np.ones(len(stored))] @ n.offset @ world)[:, :3]
+    return _box_miss(box, stored) < _box_miss(box, moved)
 
 
 def parse_txt(text: str) -> dict:
