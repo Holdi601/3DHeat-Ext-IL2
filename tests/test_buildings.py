@@ -373,6 +373,10 @@ def test_objects_placed_where_the_template_says_game_frame(tmp_path):
     bridge = next(n for n in doc["nodes"] if n["name"] == "props:br")
     assert bridge["extras"]["source"] == "bridges" and bridge["extras"]["levels"] == ["lod0"]
     assert "lodDistances" not in bridge["extras"] and bridge["extras"]["lods"] == []
+    # a bridge's YOri (45) is the heading of its span, model z: north-east; its model x points north-west
+    rb = _floats(doc, binary, bridge["extensions"]["EXT_mesh_gpu_instancing"]["attributes"]["ROTATION"])[0]
+    assert _rotate(rb, np.array([0, 0, 1.0])) == pytest.approx([0.5 ** 0.5, 0, 0.5 ** 0.5], abs=1e-6)
+    assert _rotate(rb, np.array([1.0, 0, 0])) == pytest.approx([0.5 ** 0.5, 0, -(0.5 ** 0.5)], abs=1e-6)
 
 
 def test_objects_in_the_enu_frame_sit_on_the_ground(tmp_path):

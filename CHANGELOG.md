@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.2 (unreleased)
+
+- Bridges are turned along their span: a bridge's `YOri` is the heading of its span (model z), a quarter turn on
+  from the front (model x) that a block's `YOri` gives. 0.12.0 and 0.12.1 laid every bridge along its river.
+  Measured on the maps: bridge spans against the river's direction, end-to-end spans and blocks, deck height
+  against the banks (the deck is at the model's origin; on the ground under it the deck meets the banks within
+  half a metre).
+- Level output version 0.12.2.
+
 ## 0.12.1 (unreleased)
 
 - Buildings are textured: the object textures are read from the `Locations*.gtp` archives (`graphics/<folder>/textures/`),

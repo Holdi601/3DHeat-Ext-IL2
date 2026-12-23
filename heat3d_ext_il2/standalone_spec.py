@@ -203,7 +203,7 @@ def _game(key: str, label: str, which: str, maps, subdir: str, content: bool) ->
     return GameSpec(
         key=key, label=label, find=_finder(which), subdir=subdir, build=_build, maps=maps, extract=_extract,
         existing_outputs=_existing,
-        output_version="0.12.1",  # 0.12.1: textured buildings with their levels; 0.12.0: buildings; 0.9.0: ground colour, unit files v3
+        output_version="0.12.2",  # 0.12.2: bridges turned along their span; 0.12.1: textured buildings with their levels; 0.12.0: buildings; 0.9.0: ground colour, unit files v3
         platforms=("windows-x64", "linux-x64"),
         **hooks,
     )

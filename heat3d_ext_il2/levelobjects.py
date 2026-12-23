@@ -408,6 +408,9 @@ def make_kinds(objs: tpl.Objects, models: ObjectModels, horizontal, ground, imag
     # the level's turn of the game's north there (+y up); the model's front at YOri degrees east of it
     north = np.arctan2(-(np.asarray(nz) - pz), np.asarray(nx) - px)
     phi = north - np.radians(objs.ori[:, 1])
+    # a bridge's YOri is the heading of its span (model z), a quarter turn on from the blocks' front (model x):
+    # measured on the maps' rivers, banks and end-to-end spans
+    phi = phi + np.where(objs.kind == "bridges", np.pi / 2, 0.0)
     y = ground(x, z)
     pos = np.stack([np.asarray(px, np.float64), np.asarray(y, np.float64), np.asarray(pz, np.float64)], 1)
     quats = yaw_quaternions(phi)
