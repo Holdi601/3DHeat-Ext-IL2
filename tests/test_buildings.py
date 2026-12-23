@@ -533,3 +533,77 @@ def test_a_chunk_of_more_than_65535_vertices_has_32_bit_indices():
     assert len(faces) == 3
     assert got[faces].reshape(-1, 3) == pytest.approx(v[f].reshape(-1, 3), abs=1e-3)
     assert got[:, 1].max() == pytest.approx(9.0)
+
+
+def _tower() -> tuple[bytes, np.ndarray]:
+    """A building as the game stores one: the root's axis turn (a quarter pitch, Z-up to Y-up), a tower whose node
+    matrix has its own yaw (30 degrees) and pivot but whose vertices are in the model's frame already, with a
+    chimney at its front (model +x), and an annex at its back stored in its own Z-up frame."""
+    root = synth_mgm.Node("Scene Root", local=_AXES.copy())
+    a = np.radians(30.0)
+    yaw = np.array([[np.cos(a), np.sin(a), 0], [-np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    tower = synth_mgm.Node("00tower", root, local=synth_mgm.mat((20.0, -5.0, 0.0), yaw))
+    bv, bf = _box((0.0, 2.0, 0.0), (10.0, 4.0, 6.0))
+    cv, cf = _box((4.0, 5.0, 0.0), (1.0, 2.0, 1.0))
+    tv = np.concatenate([bv, cv])
+    tower.mesh, tower.box = (tv, np.concatenate([bf, cf + len(bv)])), _bounds(tv)
+    annex = synth_mgm.Node("00annex", root, local=synth_mgm.mat((0.0, 7.0, 0.0)))
+    av, af = _box((0.0, 0.0, 1.0), (2.0, 2.0, 2.0))  # its own frame: z up; 7 m along node y is model -x
+    annex.mesh = (av, af)
+    annex.box = _bounds((np.c_[av, np.ones(8)] @ annex.local @ _AXES)[:, :3])
+    return synth_mgm.build(root, []), tv
+
+
+TOWER_GROUP = r"""Group
+{
+  Block
+  {
+    XPos = 2000.0;
+    YPos = 66.068;
+    ZPos = 2500.0;
+    XOri = 0.00;
+    YOri = 60.00;
+    ZOri = 0.00;
+    Model = "graphics\blocks\tower.mgm";
+  }
+}
+"""
+
+
+def test_a_building_with_yaw_and_pitch_in_its_matrices_stands_upright_at_its_heading(tmp_path):
+    """The whole way, file to placed instance, for a model built like the game's (root axis turn, node matrices
+    with their own yaw): upright on the ground, its front at the template's YOri. 0.12.0-0.12.2 laid such models on
+    their side; the earlier placement test's models had an identity root, where both ways of storing agree."""
+    data, _tv = _tower()
+    src = _source(tmp_path)
+    src.root = _install(tmp_path, group=TOWER_GROUP)
+    files, _loc = _files()
+    files["/graphics/blocks/tower.mgm"] = data
+    (src.root / "data" / "Graphics.gtp").write_bytes(synth.gtp(files))
+    src.templates = tpl.find_templates(src.root)
+    build(src, tmp_path / "out", max_grid=0, frame="game", water=False, towns=False, log=lambda s: None)
+    doc, binary = _glb(tmp_path / "out" / "landscape_x.glb")
+    node = next(n for n in doc["nodes"] if n["name"] == "props:tower")
+    v = np.concatenate([_floats(doc, binary, p["attributes"]["POSITION"])
+                        for p in doc["meshes"][node["mesh"]]["primitives"]]).astype(np.float64)
+    # in the model's frame: 10 m long along x, 6 m high with the chimney, the annex behind (x -8..-6), 2 m high
+    assert v.min(0) == pytest.approx([-8.0, 0.0, -3.0], abs=1e-4)
+    assert v.max(0) == pytest.approx([5.0, 6.0, 3.0], abs=1e-4)
+    annex = v[:, 0] < -5.5
+    assert v[annex].min(0) == pytest.approx([-8.0, 0.0, -1.0], abs=1e-4)
+    assert v[annex].max(0) == pytest.approx([-6.0, 2.0, 1.0], abs=1e-4)
+    att = node["extensions"]["EXT_mesh_gpu_instancing"]["attributes"]
+    t = _floats(doc, binary, att["TRANSLATION"])[0].astype(np.float64)
+    q = _floats(doc, binary, att["ROTATION"])[0].astype(np.float64)
+    world = np.array([_rotate(q, p) for p in v]) + t
+    ground = np.asarray(__import__("test_il2")._terrain(), np.float64)[29, 50] / 256
+    # upright: from the ground up 6 m (lying on its side it would span its 10 m length or 6 m width in height)
+    assert world[:, 1].min() == pytest.approx(ground, abs=1e-3)
+    assert world[:, 1].max() == pytest.approx(ground + 6.0, abs=1e-3)
+    # heading: the chimney (the front) 60 degrees from the game's north (+x) towards its east (+z), the annex behind
+    centre = world[~annex].mean(0)
+    front = world[v[:, 1] > 4.5].mean(0) - centre
+    back = world[annex].mean(0) - centre
+    want = np.array([np.cos(np.radians(60.0)), np.sin(np.radians(60.0))])
+    assert front[[0, 2]] / np.hypot(*front[[0, 2]]) == pytest.approx(want, abs=1e-4)
+    assert back[[0, 2]] / np.hypot(*back[[0, 2]]) == pytest.approx(-want, abs=1e-4)
