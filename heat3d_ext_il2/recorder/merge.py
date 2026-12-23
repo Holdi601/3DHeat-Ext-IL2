@@ -288,6 +288,12 @@ class Options:
     by_map: bool = True
 
 
+def game_out(out) -> Path:
+    """`<out>/il2`, or `out` itself when it is the game's folder already (the library's `converted/il2`)."""
+    out, g = Path(out), game_folder(GAME)
+    return out if out.name == g else out / g
+
+
 def convert(mission: Mission | None, acmi_path: Path | None, captures: list[Path], out: Path,
             opts: Options | None = None, chat_files: Iterable[Path] = (), log: Callable[[str], None] = print) -> Path:
     opts = opts or Options()
@@ -938,7 +944,7 @@ def convert(mission: Mission | None, acmi_path: Path | None, captures: list[Path
     write_match(stem_tmp, stem, doc)
     info = {"game": GAME, "source": source, "converter": {"name": "heat3d-il2 recorder", "version": RECORDER_VERSION},
             "match": stem, "map": mname, "mode": mode, "started": doc["started"]}
-    path = finish(stem_tmp, stem, info, name, Path(out) / game_folder(GAME), by_map=opts.by_map)
+    path = finish(stem_tmp, stem, info, name, game_out(out), by_map=opts.by_map)
     try:
         stem_tmp.rmdir()
     except OSError:

@@ -29,7 +29,8 @@ def default_captures() -> Path:
 
 
 def default_out() -> Path:
-    return paths.data_dir() / "recordings"
+    """Where converted missions go: the 3DHeat library's own folder for the game (it lists them by itself)."""
+    return paths.converted_dir("il2")
 
 
 def _state_file() -> Path:

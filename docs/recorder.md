@@ -20,7 +20,7 @@ In the app:
 1. Close IL-2. Press **Set up IL-2 for recording** (choose how often your own plane's data is sent; 50 a second is
    best and costs the game next to nothing).
 2. Press **Record IL-2 flights**, then play. The app can be closed: it keeps recording (icon by the clock).
-3. When a mission ends, its file appears in the folder you chose (default `%LOCALAPPDATA%\3DHeat\recordings\il2`).
+3. When a mission ends, its file appears in the folder you chose (default `%LOCALAPPDATA%\3DHeat\converted\il2`, the folder the 3DHeat Library lists).
 
 Other buttons: **Convert the last IL-2 mission**, **Convert every IL-2 mission found**, **Is IL-2 set up for
 recording?** and **Undo the recording setup**.
