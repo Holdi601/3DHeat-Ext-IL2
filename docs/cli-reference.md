@@ -49,7 +49,8 @@ options:
 usage: heat3d-il2-level extract [-h] [--all] -o OUT [--game GAME]
                                 [--max-grid MAX_GRID] [--frame {enu,game}]
                                 [--origin LAT LON] [--no-water] [--no-towns]
-                                [--no-buildings] [--no-textures] [--skip-existing]
+                                [--no-buildings] [--no-forest] [--forest-budget N]
+                                [--no-textures] [--skip-existing]
                                 [maps ...]
 
 positional arguments:
@@ -73,6 +74,10 @@ options:
   --no-towns           leave the town footprints out
   --no-buildings       leave the buildings, bridges and airfield buildings (the editor
                        templates' objects) out
+  --no-forest          leave the forests' trees out
+  --forest-budget N    placed tree groups a level holds at most (default 2500000; past
+                       it the partly-forest cells are thinned evenly and the level
+                       says so; 0: no limit)
   --no-textures        leave the ground's colour image out
   --skip-existing      leave maps whose .glb exists
 ```

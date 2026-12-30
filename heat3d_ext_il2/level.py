@@ -245,6 +245,222 @@ def _add_objects(src, kinds_out, record, notes, heights, rows, cols, h, w, cell,
         f"{counts['trianglesFinest']:,} triangles at finest")
 
 
+def _add_forest(src, kinds_out, record, notes, heights, rows, cols, h, w, cell, latlon, origin, textures, budget,
+                log) -> None:
+    """The map's forests as instanced trees (`forest.py`): the game's own tree pattern (woods.wds) on its forest map."""
+    from . import forest as fo
+    from . import textures as tx
+    from .glb import Kind, KindPrim
+    from .wtr import LAND, FULL, PARTIAL, read_wtr
+
+    files = src.files or {}
+    folder = f"/graphics/{src.name}"
+    wds = files.get(f"{folder}/trees/woods.wds")
+    if wds is None or src.forest is None:
+        record["parts"]["forest"] = {"trees": 0, "why": "no woods.wds or forest_map.wtr for this map"}
+        return
+    woods = fo.read_wds(wds.read())
+    grid, info = read_wtr(src.forest.read(), level=0, cell=None, keep_blobs=True)
+    cut = None
+    cut_e = files.get(src.hini.path("forest_cut") or "") if src.hini else None
+    if cut_e is not None:
+        try:
+            cut, _ = read_wtr(cut_e.read(), level=0, cell=None)
+        except Exception as e:  # an unreadable cut map never costs the forest
+            notes.append(f"forest_cut.wtr not read ({type(e).__name__}: {e})")
+    R = min(grid.shape[0], int(round(h * cell / fo.BLOCK_M)))
+    C = min(grid.shape[1], int(round(w * cell / fo.BLOCK_M)))
+    allowed = np.ones((R, C), bool)
+    if cut is not None and cut.shape[0] >= R and cut.shape[1] >= C:
+        allowed = cut[:R, :C] != LAND
+    full = np.argwhere((grid[:R, :C] == FULL) & allowed)
+    pkeys = [k for k in info["blobs"] if k[0] < R and k[1] < C and allowed[k]]
+    log(f"  forest: {len(full):,} full and {len(pkeys):,} partly-forest blocks; reading the partly-forest ones")
+    zeros, cellc = fo.block_rasters([info["blobs"][k] for k in pkeys])
+    part = np.array(pkeys, np.int64).reshape(-1, 2)
+    pk = part[:, 0] * 100003 + part[:, 1] if len(part) else np.zeros(0, np.int64)
+    per_side, chosen, keep = fo.plan(full, pk, zeros, cellc, budget)
+    per_tile = per_side // 2
+    cell_m = fo.BLOCK_M / per_side
+
+    # the trees' models and pictures
+    models: dict = {}
+    for ts in woods.sets:
+        for f, *_ in ts.models:
+            if f in models:
+                continue
+            trk = files.get(f"{folder}/trees/{f.lower()}")
+            trf = files.get(f"{folder}/trees/{f.lower().rsplit('.', 1)[0]}.trf")
+            if trk is None:
+                continue
+            try:
+                models[f] = fo.read_tree(trk.read(), trf.read() if trf is not None else None)
+            except Exception as e:
+                notes.append(f"tree model {f} not read ({type(e).__name__}: {e})")
+    pixels: dict = {}
+
+    def picture(name, alpha):
+        path, e = fo._texture_entry(files, folder, name)
+        if e is None or not textures:
+            return None
+        key = (path, alpha)
+        if key not in pixels:
+            try:
+                img = tx.decode_dds(e.read(), max_side=1024)
+            except Exception:
+                return None
+            if img.shape[2] == 3:
+                img = np.concatenate([img, np.full(img.shape[:2] + (1,), 255, np.uint8)], 2)
+            pixels[key] = img
+        return key
+
+    def prim(key, pos, faces, uv):
+        if key[1] is None:  # no picture: the set's plain colour
+            col = np.tile(np.array(key[2], np.uint8), (len(pos), 1))
+            mat = {"name": f"tree:{key[0]}:colour", "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 1.0}}
+            return KindPrim(pos, faces, col, mat)
+        img = pixels[key]
+        rgb = tx.sample_colours(img, uv)
+        col = np.c_[np.clip(np.round(rgb * 255), 0, 255), np.full(len(pos), 255)].astype(np.uint8)
+        mat = {"name": f"tree:{tx.stem(key[0])}",
+               "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0,
+                                        "roughnessFactor": 1.0}}
+        if key[1] == "MASK":
+            mat.update(alphaMode="MASK", alphaCutoff=0.5, doubleSided=True)
+        return KindPrim(pos, faces, col, mat, uv, key)
+
+    # placements: game metres of each instance's centre
+    top = (h - 1) * cell
+    if origin is not None:
+        def horizontal(x, z):
+            lat, lon = latlon(np.asarray(x, np.float64), np.asarray(z, np.float64))
+            east, north = tangent(lat, lon, *origin)
+            return east, -north
+    else:
+        def horizontal(x, z):
+            return np.asarray(x, np.float64), np.asarray(z, np.float64)
+
+    def placements(north_m, east_m, half):
+        gx = top - north_m
+        gz = east_m
+        X, Z = horizontal(gx, gz)
+        Y = _ground_at(heights, rows, cols, h, cell, gx, gz)
+        Xe, Ze = horizontal(gx, gz + half)
+        Ye = _ground_at(heights, rows, cols, h, cell, gx, gz + half)
+        Xn, Zn = horizontal(gx + half, gz)
+        Yn = _ground_at(heights, rows, cols, h, cell, gx + half, gz)
+        a11, a12, a21, a22 = Xe - X, Ze - Z, Xn - X, Zn - Z
+        det = a11 * a22 - a12 * a21
+        det = np.where(np.abs(det) < 1e-9, 1e-9, det)
+        sa = ((Ye - Y) * a22 - a12 * (Yn - Y)) / det
+        sb = (a11 * (Yn - Y) - (Ye - Y) * a21) / det
+        n = len(X)
+        rws = np.zeros((n, 3, 4), np.float32)
+        rws[:, 0, 0] = 1
+        rws[:, 0, 3] = X
+        rws[:, 1, 0] = sa
+        rws[:, 1, 1] = 1
+        rws[:, 1, 2] = sb
+        rws[:, 1, 3] = Y
+        rws[:, 2, 2] = 1
+        rws[:, 2, 3] = Z
+        return np.stack([X, Y, Z], 1).astype(np.float32), rws
+
+    # every instance: (set, piece) -> list of (north, east) centres; piece -1 = a whole tile
+    groups: dict = {}
+    if len(full):
+        ti = np.repeat(full, 4, axis=0) * 2 + np.tile(np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), (len(full), 1))
+        sets = woods.set_at(ti[:, 0], ti[:, 1])
+        for s_ in np.unique(sets):
+            m = sets == s_
+            groups[(int(s_), -1)] = ((ti[m, 0] + 0.5) * fo.TILE_M, (ti[m, 1] + 0.5) * fo.TILE_M)
+    if len(part):
+        b, k = np.nonzero(chosen)
+        ci, cj = k // per_side, k % per_side
+        north = part[b, 0] * fo.BLOCK_M + (ci + 0.5) * cell_m
+        east = part[b, 1] * fo.BLOCK_M + (cj + 0.5) * cell_m
+        tr, tc = part[b, 0] * 2 + ci // per_tile, part[b, 1] * 2 + cj // per_tile
+        sets = woods.set_at(tr, tc)
+        piece = (ci % per_tile) * per_tile + (cj % per_tile)
+        key = sets * 64 + piece
+        for kk in np.unique(key):
+            m = key == kk
+            groups[(int(kk // 64), int(kk % 64))] = (north[m], east[m])
+
+    kinds = []
+    drawn = 0
+    tris0 = tris_last = 0
+    by_piece = {}
+    for (si, piece), (nm, em) in sorted(groups.items()):
+        ts = woods.sets[si]
+        bark = picture(ts.bark, "OPAQUE")
+        leaf = picture(ts.foliage, "MASK")
+        mats = {"bark": bark if bark is not None else (ts.bark, None, (92, 74, 58, 255)),
+                "leaf": leaf if leaf is not None else (ts.foliage, None, (58, 84, 46, 255))}
+        if piece < 0:
+            idx = np.arange(len(ts.trees))
+            centre = (0.5, 0.5)
+            half = fo.TILE_M / 2
+        else:
+            if si not in by_piece:
+                by_piece[si] = fo.cell_trees(ts.trees, per_tile)
+            idx = by_piece[si][piece]
+            pi, pj = piece // per_tile, piece % per_tile
+            centre = ((pj + 0.5) / per_tile, (pi + 0.5) / per_tile)
+            half = cell_m / 2
+        if not len(idx):
+            continue
+        shapes = fo.shapes_for(ts, models, idx, centre, 0, mats)
+        if not shapes[0]:
+            continue
+        out_shapes = [[prim(*p) for p in shape] for shape in shapes if shape]
+        tris = [int(sum(len(p.faces) for p in shape)) for shape in out_shapes]
+        pos, rws = placements(np.asarray(nm, np.float64), np.asarray(em, np.float64), half)
+        hi = max(float(p.positions[:, 1].max()) for p in out_shapes[0])
+        name = f"{ts.name}-{'tile' if piece < 0 else piece}"
+        extras = {"kind": f"trees {name}", "family": "trees", "source": "woods.wds",
+                  "levels": ["model", "cards", "standin"][:len(out_shapes)], "triangles": tris,
+                  "count": int(len(pos)), "trees": int(len(idx)), "height": round(hi, 3),
+                  "lodDistances": fo.LOD_DISTANCES[:len(out_shapes) - 1]}
+        kinds.append(Kind(f"plants:il2/{src.name}/{name}", out_shapes, pos, None, None, extras, rows=rws))
+        drawn += len(pos) * len(idx)
+        tris0 += tris[0] * len(pos)
+        tris_last += tris[-1] * len(pos)
+    from .levelobjects import _fit_images
+
+    images = _fit_images(pixels, 3 << 20) if pixels else {}
+    keys = {k: f"{k[0]}|{k[1]}" for k in images}
+    for kind in kinds:
+        for shape in kind.shapes:
+            for p in shape:
+                if isinstance(p.image, tuple):
+                    p.image = keys.get(p.image)
+    if kinds_out:
+        kinds_out[0] = list(kinds_out[0]) + kinds
+        kinds_out[1] = {**kinds_out[1], **{keys[k]: v for k, v in images.items()}}
+    else:
+        kinds_out[:] = [kinds, {keys[k]: v for k, v in images.items()}]
+    game = int(round(len(full) * 1000 + zeros.astype(np.float64).clip(0, 1024).sum() / 1024 * 1000))
+    record["parts"]["forest"] = {
+        "trees": int(drawn), "gameTrees": game, "share": round(drawn / max(game, 1), 4),
+        "instances": int(sum(len(k.translation) for k in kinds)), "kinds": len(kinds),
+        "fullBlocks": int(len(full)), "partlyForestBlocks": int(len(part)), "cellMetres": cell_m,
+        "kept": round(keep, 4), "trianglesFinest": int(tris0), "trianglesCoarsest": int(tris_last),
+        "sets": [s.name for s in woods.sets], "treeModels": len(models), "images": len(images),
+        "lodDistances": fo.LOD_DISTANCES,
+        "what": ("the game's trees from woods.wds (its 200 m tiles of 250 trees each, the set of every tile from its "
+                 "layout) on forest_map.wtr: full blocks whole, partly-forest blocks with the share of forest their "
+                 "stream gives, in cells of " + f"{cell_m:g} m" + " (the shape inside those blocks approximate); "
+                 "each tree the game's model (trunk + leaf cards as crossed cards), then cards only, then a stand-in"),
+    }
+    if keep < 1.0:
+        notes.append(f"forest thinned to {keep:.0%} of the partly-forest cells to stay within {budget:,} instances: "
+                     f"{drawn:,} of the game's ~{game:,} trees drawn")
+    log(f"  forest: {drawn:,} trees ({drawn / max(game, 1):.0%} of ~{game:,}), {record['parts']['forest']['instances']:,}"
+        f" instances in {len(kinds)} kinds, cells {cell_m:g} m")
+
+
 def _add_towns(src, positions, parts, record, notes, heights, rows, cols, h, cell, latlon, origin) -> None:
     """The built-up footprints of towns and villages (the maps' town ground decals), draped 1.5 m over the ground."""
     from .townmesh import read_town_mesh
@@ -283,7 +499,8 @@ def _add_towns(src, positions, parts, record, notes, heights, rows, cols, h, cel
 
 def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, frame: str = "enu",
           origin: tuple[float, float] | None = None, water: bool = True, towns: bool = True, textures: bool = True,
-          objects: bool = True, log=print) -> dict:
+          objects: bool = True, forest: bool = True,
+          forest_budget: int | None = None, log=print) -> dict:
     t0 = time.time()
     out_dir.mkdir(parents=True, exist_ok=True)
     hini = src.hini
@@ -338,8 +555,8 @@ def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, fr
                       "suspiciousSectors": decoded["suspicious_sectors"]},
         "notRead": ["buildings no editor template places (a mission may add its own), objects' damaged states (drawn "
                     "intact) and the runways' ground decals",
-                    "forests as trees (forest_map.wtr: its 400 m blocks are read and coloured on the ground, the "
-                    "shapes inside them are not decoded)",
+                    "the exact forest edge inside forest_map.wtr's partly-forest 400 m blocks (their share of forest "
+                    "is read, the shape inside is approximate)",
                     "the exact shore inside water.wtr's 400 m blocks (narrowed with the water map instead)",
                     "the ground's fine detail (each 800 m ground tile is drawn a few pixels wide; detail, bump and "
                     "road textures are not drawn)"],
@@ -477,6 +694,18 @@ def build(src: MapSource, out_dir: Path, *, max_grid: int = DEFAULT_MAX_GRID, fr
                          origin if frame == "enu" else None, textures, log)
         except Exception as e:  # the buildings never cost the level
             notes.append(f"buildings not read ({type(e).__name__}: {e})")
+        if notes:
+            record["notes"] = notes
+
+    if forest and src.forest is not None:
+        from .forest import DEFAULT_BUDGET
+
+        try:
+            _add_forest(src, kinds, record, notes, heights, rows, cols, h, w, cell, latlon,
+                        origin if frame == "enu" else None, textures,
+                        DEFAULT_BUDGET if forest_budget is None else forest_budget, log)
+        except Exception as e:  # the forest never costs the level
+            notes.append(f"forest not read ({type(e).__name__}: {e})")
         if notes:
             record["notes"] = notes
 

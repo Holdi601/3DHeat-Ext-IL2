@@ -64,6 +64,10 @@ def main(argv: list[str] | None = None) -> int:
     ex.add_argument("--no-towns", action="store_true", help="leave the town footprints out")
     ex.add_argument("--no-buildings", action="store_true",
                     help="leave the buildings, bridges and airfield buildings (the editor templates' objects) out")
+    ex.add_argument("--no-forest", action="store_true", help="leave the forests' trees out")
+    ex.add_argument("--forest-budget", type=int, default=None, metavar="N",
+                    help="placed tree groups a level holds at most (default 2500000; past it the partly-forest "
+                         "cells are thinned evenly and the level says so; 0: no limit)")
     ex.add_argument("--no-textures", action="store_true", help="leave the ground's colour image out")
     ex.add_argument("--skip-existing", action="store_true", help="leave maps whose .glb exists")
     mo = sub.add_parser("models", help="every aircraft, vehicle, gun and ship model as a local 3DHeat model pack")
@@ -134,11 +138,16 @@ def main(argv: list[str] | None = None) -> int:
             rec = build(m, dest, max_grid=args.max_grid, frame=frame,
                         origin=tuple(args.origin) if args.origin else None, water=not args.no_water, towns=not args.no_towns,
                         textures=not args.no_textures, objects=not args.no_buildings,
+                        forest=not args.no_forest, forest_budget=args.forest_budget,
                         log=lambda s: print(s, flush=True))
             b = rec["parts"].get("buildings") or {}
-            tris = sum(p.get("triangles", p.get("cells", 0) * 2) for k, p in rec["parts"].items() if k != "buildings")
+            tris = sum(p.get("triangles", p.get("cells", 0) * 2) for k, p in rec["parts"].items()
+                       if k not in ("buildings", "forest"))
             extra = (f", buildings: {b['objects']} objects, {b['kinds']} kinds, {b['trianglesFinest']} triangles at finest"
                      if b.get("objects") else "")
+            fo = rec["parts"].get("forest") or {}
+            if fo.get("trees"):
+                extra += f", forest: {fo['trees']} trees in {fo['instances']} instances"
             print(f"ok {dest / (m.name + '.glb')} {tris} triangles ({rec['frame']['name']} frame){extra}", flush=True)
         except Exception as e:
             failed += 1

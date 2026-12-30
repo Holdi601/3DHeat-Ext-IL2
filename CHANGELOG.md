@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.13.0 (unreleased)
+
+- Forests: the maps' trees as instanced `plants:` kinds. `woods.wds` is read completely (its tree sets, 200 m tiles
+  of 250 trees with each tree's position, turn, size and model, and its layout: the set of every 200 m tile), the
+  tree models (`.trk` trunk, `.trf` leaf cards) with their bark and foliage pictures (cards with alpha cut-out).
+  Every tree has three shapes: the game's model (its leaf cards as two crossed upright cards), the cards alone, and
+  a stand-in, switched at 350 and 1600 m.
+- `forest_map.wtr`: full-forest blocks get their four tiles whole; a partly-forest block gets the share of forest
+  its bit stream gives (its `0` tokens are its forest samples), in 50 m cells (100 m on maps whose 50 m cells would
+  pass the budget) placed where those samples fall - the amount is the game's, the outline inside a block
+  approximate (the stream's other tokens are not understood). `forest_cut.wtr` blocks with no forest take no trees.
+- `--forest-budget N` (default 2,500,000 instances; past it the partly-forest cells are thinned evenly and the
+  level's `parts.forest` and a note say how many of the game's trees are drawn), `--no-forest`.
+- Instanced kinds may leave out rotation and scale and carry exact affine rows (`_ROW0`..`_ROW2`): a tree tile
+  is tilted with the ground under it.
+- Level output version 0.13.0.
+
 ## 0.12.3 (unreleased)
 
 - Buildings, town blocks and bridges stand upright on the ground. Most of the game's building models store their

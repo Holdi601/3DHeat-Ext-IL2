@@ -100,9 +100,11 @@ class Kind:
     name: str  # the node's name: `props:<model>`
     shapes: list  # [[KindPrim]], finest first
     translation: np.ndarray  # (k, 3)
-    rotation: np.ndarray  # (k, 4)
-    scale: np.ndarray  # (k, 3)
+    rotation: np.ndarray | None  # (k, 4); None: not written
+    scale: np.ndarray | None  # (k, 3); None: not written
     extras: dict = None
+    #: (k, 3, 4): each placement's affine rows, written as `_ROW0`.. `_ROW2` (they win over T * R * S)
+    rows: np.ndarray | None = None
 
 
 def compute_normals(positions: np.ndarray, faces: np.ndarray) -> np.ndarray:
@@ -456,11 +458,19 @@ def write_glb(
                                             len(kind.translation), "VEC3", _FLOAT,
                                             min=np.asarray(kind.translation, np.float32).min(0).tolist(),
                                             max=np.asarray(kind.translation, np.float32).max(0).tolist()),
-                "ROTATION": add_accessor(add_view(np.ascontiguousarray(kind.rotation, np.float32).tobytes(), None),
-                                         len(kind.rotation), "VEC4", _FLOAT),
-                "SCALE": add_accessor(add_view(np.ascontiguousarray(kind.scale, np.float32).tobytes(), None),
-                                      len(kind.scale), "VEC3", _FLOAT),
             }
+            if kind.rotation is not None:
+                inst["ROTATION"] = add_accessor(add_view(np.ascontiguousarray(kind.rotation, np.float32).tobytes(), None),
+                                                len(kind.rotation), "VEC4", _FLOAT)
+            if kind.scale is not None:
+                inst["SCALE"] = add_accessor(add_view(np.ascontiguousarray(kind.scale, np.float32).tobytes(), None),
+                                             len(kind.scale), "VEC3", _FLOAT)
+            if kind.rows is not None:
+                # each placement's exact affine rows (x, y, z, translation), the viewer's `_ROW0`.. `_ROW2`
+                rows = np.asarray(kind.rows, np.float32)
+                for r in range(3):
+                    inst[f"_ROW{r}"] = add_accessor(add_view(np.ascontiguousarray(rows[:, r, :]).tobytes(), None),
+                                                    len(rows), "VEC4", _FLOAT)
             extras = dict(kind.extras or {})
             extras["lods"] = ids[1:]
             nodes.append({"name": kind.name, "mesh": ids[0],
