@@ -53,7 +53,7 @@ A second run over maps already written:
 | `--no-towns` | off | leave the town footprints out |
 | `--no-buildings` | off | leave the buildings, bridges and airfield buildings out |
 | `--no-forest` | off | leave the forests' trees out |
-| `--forest-budget N` | 2500000 | placed tree groups a level holds at most (past it the partly-forest cells are thinned evenly and the level says so; 0: no limit) |
+| `--forest-budget N` | 2500000 | placed tree groups a level holds at most (past it the cells grow to 100 m, then whole 200 m tiles, and only then are cells thinned evenly and the level says so; 0: no limit) |
 | `--skip-existing` | off | leave maps whose `.glb` already exists |
 
 Every option, as the program prints it: [Command reference](cli-reference.md).

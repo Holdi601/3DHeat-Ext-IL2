@@ -66,8 +66,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="leave the buildings, bridges and airfield buildings (the editor templates' objects) out")
     ex.add_argument("--no-forest", action="store_true", help="leave the forests' trees out")
     ex.add_argument("--forest-budget", type=int, default=None, metavar="N",
-                    help="placed tree groups a level holds at most (default 2500000; past it the partly-forest "
-                         "cells are thinned evenly and the level says so; 0: no limit)")
+                    help="placed tree groups a level holds at most (default 2500000; past it the cells grow to "
+                         "100 m, then whole 200 m tiles, and only then are cells thinned evenly and the level says so; "
+                         "0: no limit)")
     ex.add_argument("--no-textures", action="store_true", help="leave the ground's colour image out")
     ex.add_argument("--skip-existing", action="store_true", help="leave maps whose .glb exists")
     mo = sub.add_parser("models", help="every aircraft, vehicle, gun and ship model as a local 3DHeat model pack")

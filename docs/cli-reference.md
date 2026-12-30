@@ -76,8 +76,9 @@ options:
                        templates' objects) out
   --no-forest          leave the forests' trees out
   --forest-budget N    placed tree groups a level holds at most (default 2500000; past
-                       it the partly-forest cells are thinned evenly and the level
-                       says so; 0: no limit)
+                       it the cells grow to 100 m, then whole 200 m tiles, and only
+                       then are cells thinned evenly and the level says so; 0: no
+                       limit)
   --no-textures        leave the ground's colour image out
   --skip-existing      leave maps whose .glb exists
 ```

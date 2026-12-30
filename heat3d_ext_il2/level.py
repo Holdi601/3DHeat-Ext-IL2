@@ -369,8 +369,17 @@ def _add_forest(src, kinds_out, record, notes, heights, rows, cols, h, w, cell, 
 
     # every instance: (set, piece) -> list of (north, east) centres; piece -1 = a whole tile
     groups: dict = {}
-    if len(full):
-        ti = np.repeat(full, 4, axis=0) * 2 + np.tile(np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), (len(full), 1))
+    quad = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
+    ti = np.repeat(full, 4, axis=0) * 2 + np.tile(quad, (len(full), 1)) if len(full) else np.zeros((0, 2), np.int64)
+    if len(part):
+        # tiles of partly-forest blocks whose cells are all chosen: one tile instance each
+        whole = fo.whole_tiles(chosen, per_side)
+        wb, wt = np.nonzero(whole)
+        if len(wb):
+            ti = np.concatenate([ti, part[wb] * 2 + quad[wt]])
+            cell_tile = ((np.arange(per_side)[:, None] // per_tile) * 2 + np.arange(per_side)[None, :] // per_tile).ravel()
+            chosen = chosen & ~whole[:, cell_tile]
+    if len(ti):
         sets = woods.set_at(ti[:, 0], ti[:, 1])
         for s_ in np.unique(sets):
             m = sets == s_

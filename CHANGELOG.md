@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.1 (unreleased)
+
+- Forests: a tile of a partly-forest block whose cells all carry trees is one tile instance (the same trees as its
+  cells), so the forests need far fewer instances: the biggest map's 260 million trees now fit the budget whole in
+  100 m cells instead of being thinned to 86 %. Past the budget the cells grow to whole 200 m tiles before any are
+  left out.
+- Level output version 0.13.1.
+
 ## 0.13.0 (unreleased)
 
 - Forests: the maps' trees as instanced `plants:` kinds. `woods.wds` is read completely (its tree sets, 200 m tiles

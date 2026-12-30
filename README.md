@@ -137,7 +137,7 @@ failed (the others are still written); 2 no install or no map found.
 | `--no-water`, `--no-towns` | leave the water / the town footprints out |
 | `--no-buildings` | leave the buildings, bridges and airfield buildings out |
 | `--no-forest` | leave the forests' trees out |
-| `--forest-budget N` | placed tree groups a level holds at most (default 2500000; past it the partly-forest cells are thinned evenly and the level says so; 0: no limit) |
+| `--forest-budget N` | placed tree groups a level holds at most (default 2500000; past it the cells grow to 100 m, then whole 200 m tiles, and only then are cells thinned evenly and the level says so; 0: no limit) |
 | `--skip-existing` | leave maps whose `.glb` exists |
 
 Every option, as the program prints it: [Command reference](https://holdi601.github.io/3DHeat-Ext-IL2/cli-reference.html).

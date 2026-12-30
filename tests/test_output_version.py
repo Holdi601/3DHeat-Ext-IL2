@@ -13,4 +13,5 @@ def test_older_outputs_are_outdated():
         assert older("0.12.1", g.output_version), g.key  # bridges turned a quarter off their span
         assert older("0.12.2", g.output_version), g.key  # town blocks, houses and bridges on their side
         assert older("0.12.3", g.output_version), g.key  # no trees
-        assert not older("0.13.0", g.output_version), g.key
+        assert older("0.13.0", g.output_version), g.key  # forest tiles cut in cells, big maps thinned
+        assert not older("0.13.1", g.output_version), g.key

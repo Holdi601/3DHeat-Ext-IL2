@@ -59,7 +59,8 @@ BLOCK_M = 400.0
 RASTER = 32  # samples per block side in forest_map.wtr's partly-forest blocks
 #: A tile's trees are cut into CELLS x CELLS kinds (a cell is one instance); a full block's tiles are one instance.
 SET_STRIDE = 3852
-#: Instances (cells and tiles) a level holds at most; past this the cells are thinned evenly and the record says so.
+#: Instances (cells and tiles) a level holds at most; past this the cells grow (100 m, then
+#: whole 200 m tiles) and only then are thinned evenly, and the record says so.
 DEFAULT_BUDGET = 2_500_000
 #: The distances (level metres at 1080 px / 60 deg) up to which the model and the cards are drawn; the stand-in after.
 LOD_DISTANCES = [350.0, 1600.0]
@@ -372,15 +373,32 @@ def shapes_for(tset: TreeSet, models: dict, idx: np.ndarray, centre_uv, size_m: 
     return out
 
 
+def whole_tiles(chosen: np.ndarray, per_side: int) -> np.ndarray:
+    """Which of a block's four 200 m tiles have every one of their cells chosen: (blocks, 4) bool, row-major.
+    Such a tile is drawn as one tile instance: the same trees, one instance instead of (per_side / 2)^2."""
+    t = per_side // 2
+    return chosen.reshape(-1, 2, t, 2, t).all(axis=(2, 4)).reshape(-1, 4)
+
+
+def instances(chosen: np.ndarray, per_side: int) -> int:
+    """Instances the chosen cells take, whole tiles merged."""
+    if not len(chosen):
+        return 0
+    whole = int(whole_tiles(chosen, per_side).sum())
+    return int(chosen.sum()) - whole * (per_side // 2) ** 2 + whole
+
+
 def plan(full_blocks: np.ndarray, part_keys: np.ndarray, zeros: np.ndarray, cells: np.ndarray,
          budget: int = DEFAULT_BUDGET):
-    """Which cell size the partly-forest blocks are cut in (8: 50 m, 4: 100 m per block side), the chosen cells,
-    and the share of them kept within `budget` instances (full blocks are four tile instances each)."""
+    """Which cell size the partly-forest blocks are cut in (8: 50 m, 4: 100 m, 2: 200 m per block side), the chosen
+    cells, and the share of them kept within `budget` instances (full blocks are four tile instances each, and so is
+    every tile of a partly-forest block whose cells are all chosen). The finest cells that fit are used; only when
+    even whole tiles do not fit are cells left out, evenly."""
     tiles = 4 * int(len(full_blocks))
-    for per_side in (8, 4):
+    for per_side in (8, 4, 2):
         chosen = choose_cells(zeros, cells, part_keys, per_side) if len(zeros) else np.zeros((0, per_side ** 2), bool)
-        n = int(chosen.sum())
-        if budget <= 0 or tiles + n <= budget or per_side == 4:
+        n = instances(chosen, per_side)
+        if budget <= 0 or tiles + n <= budget or per_side == 2:
             break
     keep = 1.0 if budget <= 0 or tiles + n <= budget else max(0.0, (budget - tiles) / max(n, 1))
     if keep < 1.0:
@@ -389,4 +407,4 @@ def plan(full_blocks: np.ndarray, part_keys: np.ndarray, zeros: np.ndarray, cell
     return per_side, chosen, keep
 
 
-__all__ += ["cell_trees", "plan", "shapes_for"]
+__all__ += ["cell_trees", "instances", "plan", "shapes_for", "whole_tiles"]

@@ -157,10 +157,16 @@ def test_cells_follow_the_share_and_the_budget():
     full = np.zeros((2, 2), np.int64)
     per, chosen, keep = fo.plan(full, np.arange(4), zeros, cells, budget=0)
     assert per == 8 and keep == 1.0 and chosen.sum() == 100
-    per, chosen, keep = fo.plan(full, np.arange(4), zeros, cells, budget=8 + 60)
-    assert per == 4 and keep == 1.0 and chosen.sum() == 25  # 100 m cells fit where 50 m ones do not
+    # a tile whose cells are all chosen is one instance: block 0 four, block 1 two, block 3 four single cells
+    assert fo.whole_tiles(ch, 8).tolist() == [[True] * 4, [True, True, False, False], [False] * 4, [False] * 4]
+    assert fo.instances(ch, 8) == 4 + 2 + 4 and fo.instances(ch4, 4) == 4 + 2 + 1
     per, chosen, keep = fo.plan(full, np.arange(4), zeros, cells, budget=8 + 10)
-    assert per == 4 and keep == pytest.approx(10 / 25) and chosen.sum() < 25
+    assert per == 8 and keep == 1.0 and chosen.sum() == 100  # merged, 50 m cells fit
+    per, chosen, keep = fo.plan(full, np.arange(4), zeros, cells, budget=8 + 9)
+    assert per == 4 and keep == 1.0 and chosen.sum() == 25  # 100 m cells fit where 50 m ones do not
+    per, chosen, keep = fo.plan(full, np.arange(4), zeros, cells, budget=8 + 5)
+    # whole tiles (block 3's 6 % is no tile) are still six: five of them kept
+    assert per == 2 and keep == pytest.approx(5 / 6) and chosen.sum() < 6
 
 
 def _forest_source(tmp_path, blocks, blobs):
@@ -189,21 +195,23 @@ def test_trees_in_the_level(tmp_path):
     blocks = np.zeros((10, 12), np.uint8)
     blocks[2, 3] = 2
     blocks[4, 6] = 1
-    src, raw = _forest_source(tmp_path, blocks, {(4, 6): eg0([0] * 512 + [30] * 50)})
+    blocks[6, 2] = 1
+    src, raw = _forest_source(tmp_path, blocks, {(4, 6): eg0([0] * 512 + [30] * 50), (6, 2): eg0([0] * 384 + [30] * 62)})
     rec = build(src, tmp_path / "out", max_grid=0, frame="game", water=False, towns=False, textures=False,
                 log=lambda s: None)
     f = rec["parts"]["forest"]
-    # the full block: four tiles of three trees; the half block: its 32 northern cells of 50 m = its two northern tiles
-    assert f["fullBlocks"] == 1 and f["partlyForestBlocks"] == 1 and f["cellMetres"] == 50.0
-    assert f["gameTrees"] == 1500 and f["kept"] == 1.0
-    assert f["trees"] == 4 * 3 + 2 * 3 and f["instances"] == 4 + 2 * 3
+    # the full block: four tiles of three trees; the half block: its 32 northern cells of 50 m = its two northern
+    # tiles, drawn as two tile instances; the 3/8 block: its 24 northern cells, in which two trees of each tile stand
+    assert f["fullBlocks"] == 1 and f["partlyForestBlocks"] == 2 and f["cellMetres"] == 50.0
+    assert f["gameTrees"] == 1000 + 500 + 375 and f["kept"] == 1.0
+    assert f["trees"] == 6 * 3 + 2 * 2 and f["instances"] == 6 + 2 * 2
     doc, binary = _glb(tmp_path / "out" / "landscape_x.glb")
     nodes = [n for n in doc["nodes"] if n["name"].startswith("plants:il2/landscape_x/")]
     names = sorted(n["name"].rsplit("/", 1)[1] for n in nodes)
-    assert names == ["A1-0", "A1-15", "A1-2", "A1-tile"]
+    assert names == ["A1-0", "A1-2", "A1-tile"]
     tile = next(n for n in nodes if n["name"].endswith("A1-tile"))
     ex = tile["extras"]
-    assert ex["family"] == "trees" and ex["levels"] == ["model", "cards", "standin"] and ex["count"] == 4
+    assert ex["family"] == "trees" and ex["levels"] == ["model", "cards", "standin"] and ex["count"] == 6
     assert ex["lodDistances"] == fo.LOD_DISTANCES and len(ex["lods"]) == 2 and "drawAs" not in ex
     att = tile["extensions"]["EXT_mesh_gpu_instancing"]["attributes"]
     assert set(att) == {"TRANSLATION", "_ROW0", "_ROW1", "_ROW2"}
@@ -215,6 +223,8 @@ def test_trees_in_the_level(tmp_path):
     i = int(np.argmin(np.hypot(t[:, 0] - 2550, t[:, 2] - 1300)))
     assert t[i, [0, 2]].tolist() == pytest.approx([2550.0, 1300.0])
     assert t[i, 1] == pytest.approx(raw[18, 26] / 256, abs=1e-3)  # on the ground's own sample
+    # the half block's north-west tile, merged: 1700 m from the north edge, 2500 m east
+    assert np.hypot(t[:, 0] - 1750, t[:, 2] - 2500).min() == pytest.approx(0, abs=1e-3)
     # shapes: model 2 + 2 leaf cards x 2 crossed = 6 triangles a tree, cards 4, the stand-in 4
     assert ex["triangles"] == [3 * 6, 3 * 4, 3 * 4]
     # no picture: the trees keep the plain bark and leaf colours
