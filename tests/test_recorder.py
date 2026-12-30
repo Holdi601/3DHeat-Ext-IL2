@@ -219,6 +219,8 @@ def test_convert_merges_all_three(tmp_path):
     meta = md.metadata
     hint = json.loads(meta[b"heat3d"])
     foot = json.loads(meta[b"acmi"])
+    verdict = json.loads(meta[b"heat3d_check"])  # is the recording whole?
+    assert verdict["game"] == "il2" and {c["id"]: c["ok"] for c in verdict["checks"]}["people"] is True
     assert hint["geo"] == {"lat0": 45.0, "lon0": 38.0, "projection": "tangent-plane", "east": "X", "north": "Y",
                            "up": "Altitude"}
     assert foot["frame"]["name"] == "acmi-fit" and foot["frame"]["rms_m"] < 10.0
