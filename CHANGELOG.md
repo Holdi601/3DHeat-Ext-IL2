@@ -2,6 +2,9 @@
 
 ## 0.13.1 (unreleased)
 
+- Recorder: near misses. Every shell, bomb and rocket of the game's recording that passed close to a unit of another
+  side, or came down beside it, gives a `nearmiss` row at that unit: how far, on which side, over, under, short or
+  beside, from whom (docs/recorder.md).
 - Every conversion checks itself: are the units there, inside the map, moving at a plausible speed,
   for the whole length, with their kills? The answer, `good` or `incomplete` with the reason, is in the
   table's footer (`heat3d_check`), in the match document (`selfCheck.check`) and on one `HEAT3D_CHECK` line per file

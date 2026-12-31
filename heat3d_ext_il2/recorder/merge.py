@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from .. import __version__
+from ..heat3d_simnear import COLUMNS as NEAR_COLUMNS, TableNear
 from ..match_name import UNKNOWN_MAP, Name, game_folder, map_name, match_id
 from ..simtable import SimTable, Schema, finish, hints, tangent_plane, write_match, write_raw, write_side
 from . import RECORDER_VERSION
@@ -801,6 +802,13 @@ def convert(mission: Mission | None, acmi_path: Path | None, captures: list[Path
                 "Group": "x", "Coalition": "x", "Color": "x", "Name": "x", "Type": "x", "ReportId": "x"})
     for c in own_cols:
         schema.see({c: 0.0})
+    # Whom a recorded shell, bomb or rocket narrowly missed (heat3d_simnear.py); never a unit the report says was hit then.
+    near = TableNear()
+    if acmi_path is not None and proj is not None:
+        schema.see(NEAR_COLUMNS)
+        for r in rows:
+            if r.get("Event") in ("hit", "damage", "kill") and r.get("Target"):
+                near.struck_by(str(r["Target"]), r["Time"])
     footer = {"sim": SIM, "recorder": RECORDER_VERSION, "converter": f"heat3d-il2 {__version__}",
               "rates": {}, "cost": [n["cost"] for n in tel.notes if "cost" in n], "alignment": align, "frame": frame}
     extra_cols = [c for c in schema.columns() if c not in ("Time", "X", "Y", "Altitude", "Object")]
@@ -870,6 +878,10 @@ def convert(mission: Mission | None, acmi_path: Path | None, captures: list[Path
                     row |= {k: v for k, v in flight_rows[best].items() if k in own_cols}
             w.add(row)
             kept_rows += 1
+            for r in near.see(row):
+                w.add(r)
+        for r in near.finish():
+            w.add(r)
     n_rows = w.close()
     log(f"table: {n_rows} rows")
 
@@ -929,6 +941,7 @@ def convert(mission: Mission | None, acmi_path: Path | None, captures: list[Path
         "sources": {"report": [p.name for p in mission.pieces] if mission else [],
                     "acmi": Path(acmi_path).name if acmi_path else None,
                     "captures": [h.get("file") for h in tel.headers], "chat": sorted({f for f, _ in chats})},
+        "selfCheck": {"aim": near.check()},
         "rates": footer["rates"], "recorder_cost": cost, "alignment": align,
         "ids": {"report_units": len(units), "acmi_units": len(tracks), "in_both": len(matched),
                 "same_name_in_both": len(name_ok)},

@@ -267,6 +267,25 @@ def test_convert_merges_all_three(tmp_path):
     assert 26 in doc["coverage"]["report_atypes_seen"] and 99 in doc["coverage"]["telemetry_events_seen"]
 
 
+def test_a_shell_past_the_tank_is_a_near_miss(tmp_path):
+    acmi = S.write_acmi(tmp_path / "Tracks" / "t.acmi", past=4.0)
+    rep = find_missions(S.write_report(tmp_path / "logs"))[0]
+    m = _members(convert(rep, acmi, [], tmp_path / "out", Options()))
+    rows, _ = _table(m, "table")
+    (r,) = [r for r in rows if r["Event"] == "nearmiss"]
+    assert r["Object"] == str(S.TANK) and r["Name"] == "T-34" and r["WeaponName"] == "SHELL_X" and r["Inferred"] == "inferred"
+    # 4 m east of a tank heading north-east (45 degrees): off its flank by its own box.
+    assert r["missKind"] == "beside" and 0.3 < r["missDistance"] < 2.4 and 1 < r["missRight"] < 3
+    assert r["missCalc"] == 0 and r["burst"] == 1 and r["fromX"] == r["fromX"]
+    man = json.loads(m["manifest.json"])
+    aim = json.loads(m[man["roles"]["match"]])["selfCheck"]["aim"]
+    assert aim["nearMisses"] == 1 and aim["shots"] >= 2
+    # A unit the report says was hit at that moment was hit, not missed.
+    rep.pieces[0].write_text(rep.pieces[0].read_text(encoding="utf-8") + f"T:235 AType:1 AMMO:SHELL_X AID:{S.A} TID:{S.TANK}\n", encoding="utf-8")
+    rows, _ = _table(_members(convert(find_missions(rep.pieces)[0], acmi, [], tmp_path / "out2", Options())), "table")
+    assert not any(r["Event"] == "nearmiss" for r in rows)
+
+
 def test_table_rate_thins_positions_not_events(tmp_path):
     reports = S.write_report(tmp_path / "logs")
     acmi = S.write_acmi(tmp_path / "Tracks" / "t.acmi")

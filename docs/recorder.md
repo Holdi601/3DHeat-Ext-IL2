@@ -75,6 +75,12 @@ One `.3dheat` per mission at `<folder>\il2\<Map>\<Map>_<Mode>_<Type>_<date>-<id>
   (`EAS`, `TAS`, `AOA`, `AOS`, `VerticalSpeed`, `EngineRPM`, ...), and its own events are rows too: `hit` and
   `damage` with the place on the airframe and the force (`Tel_LocalX/Y/Z`, `Tel_Force`), `fire` per round and gun,
   `launch` for bombs and rockets (mass), `explosion` (radius).
+- **Near misses**, in the same table: a `nearmiss` row at each unit a shell, bomb or rocket narrowly missed, with how
+  far (`missDistance`, metres from its box), on which side (`missRight`, `missUp`, `missFwd`), what kind (`missKind`:
+  `beside`, `over`, `under`, `short`, or `cover` where something else was hit first) and who fired (`other`); shells within
+  50 m, the rest within 200 m. [All the columns](https://github.com/Holdi601/3DHeat/blob/main/docs/near-misses.md). The game tells hits only, so these rows are worked out from the
+  paths in its recording (`Inferred` is `inferred`), exact to about 5 m; a unit the report says was hit within half a
+  second is none; a shell with no side and no known launcher gives no rows. `selfCheck.aim` in `match.json` counts them.
 - `flight`: every telemetry and motion sample of your plane (17 instruments, every engine and gear leg; attitude,
   spin rates and body accelerations of the motion output).
 - `units`: every unit once: type, country, coalition, its vehicle (for a crew member), crew, pilot, spawn and end,

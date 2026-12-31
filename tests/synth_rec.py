@@ -100,8 +100,9 @@ def started() -> float:
     return datetime.strptime(STAMP, "%Y-%m-%d_%H-%M-%S").timestamp()
 
 
-def write_acmi(path_: Path, delay: float = 0.5) -> Path:
-    """The game's ACMI: starts `delay` s after the report (RecordingTime says so), frames every 0.2 s."""
+def write_acmi(path_: Path, delay: float = 0.5, past: float | None = None) -> Path:
+    """The game's ACMI: starts `delay` s after the report (RecordingTime says so), frames every 0.2 s. `past`: an Axis shell flies
+    north from t 4 to 5.4 s, so many metres east of the tank, 2 m over its foot."""
     t0 = started() + delay
     rec = datetime.fromtimestamp(t0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     L = ["FileType=text/acmi/tacview", "FileVersion=2.1", "0,ReferenceTime=1943-05-10T14:30:00Z",
@@ -138,6 +139,12 @@ def write_acmi(path_: Path, delay: float = 0.5) -> Path:
             lat, lon = game_to_ll(x, z)
             L.append(f"{shell:x},T={lon:.9f}|{lat:.9f}|{y - SEA:.9f},Type=Projectile+Shell,Name=BULLET_GER_7-92x57_AP")
             shell += 1
+        if past is not None and 3.95 < t < 5.45:
+            x, y, z = path(TANK, 235)  # at t 4.2 s
+            lat, lon = game_to_ll(x + 400.0 * (t - 4.2), z + past)
+            L.append(f"9100001,T={lon:.9f}|{lat:.9f}|{y + 2 - SEA:.9f}" + (",Type=Projectile+Shell,Name=SHELL_X,Coalition=Axis" if t < 4.1 else ""))
+        if past is not None and abs(t - 5.6) < 0.05:
+            L.append("-9100001")
         t = round(t + 0.2, 6)
     path_.parent.mkdir(parents=True, exist_ok=True)
     path_.write_text("\n".join(L) + "\n", encoding="utf-8")
