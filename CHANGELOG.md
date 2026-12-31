@@ -2,6 +2,16 @@
 
 ## 0.13.1 (unreleased)
 
+**On Windows, and you use this program on its own (without the 3DHeat app)? Please download this version once by hand.**
+Versions before this one close when they try to update themselves, and stay the old version.
+
+1. Close the program.
+2. Under **Assets** below, click the file that ends in `windows-x64.zip`.
+3. Unpack it into a new folder and start the program from there. Your settings stay; the old folder can go.
+
+You only do this once: from this version on, the program's own update works. Tools you installed in the 3DHeat app are
+updated by the app; there is nothing to do.
+
 - Recorder: near misses. Every shell, bomb and rocket of the game's recording that passed close to a unit of another
   side, or came down beside it, gives a `nearmiss` row at that unit: how far, on which side, over, under, short or
   beside, from whom (docs/recorder.md).
@@ -14,6 +24,8 @@
   100 m cells instead of being thinned to 86 %. Past the budget the cells grow to whole 200 m tiles before any are
   left out.
 - Level output version 0.13.1.
+- A check for new maps reads a game's item lists and hashes its big archives again only when the game or the tool changed,
+  and no longer holds the PC up while it runs.
 
 ## 0.13.0 (unreleased)
 
