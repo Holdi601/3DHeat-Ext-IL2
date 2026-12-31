@@ -1,16 +1,19 @@
 # Changelog
 
-## 0.13.1 (unreleased)
+## 0.13.1
 
-**On Windows, and you use this program on its own (without the 3DHeat app)? Please download this version once by hand.**
-Versions before this one close when they try to update themselves, and stay the old version.
+- **Maps have their towns, bridges, airfields and forests.** They stand on the ground in the game's own shapes and
+  pictures. The outline of a wood is approximate. Extract your maps again to get this.
+- **The recorder notes near misses.** Every shell, bomb and rocket that passed close to a unit or came down beside
+  it: how far, on which side, and from whom.
+- **Every conversion tells you whether it is complete.** It looks for missing units, impossible positions and
+  missing kills, and says what is not right.
+- **Coming from 0.11.0 or older:** updating inside the old program does not work on Windows. Close it, click the
+  file that ends in `windows-x64.zip` under **Assets** on this page, unpack it into a new folder and start it from
+  there. Your settings stay. You do this only once: after that, updates install themselves. If you use the 3DHeat
+  app, it updates its tools for you.
 
-1. Close the program.
-2. Under **Assets** below, click the file that ends in `windows-x64.zip`.
-3. Unpack it into a new folder and start the program from there. Your settings stay; the old folder can go.
-
-You only do this once: from this version on, the program's own update works. Tools you installed in the 3DHeat app are
-updated by the app; there is nothing to do.
+### Details
 
 - Recorder: near misses. Every shell, bomb and rocket of the game's recording that passed close to a unit of another
   side, or came down beside it, gives a `nearmiss` row at that unit: how far, on which side, over, under, short or
@@ -26,6 +29,7 @@ updated by the app; there is nothing to do.
 - Level output version 0.13.1.
 - A check for new maps reads a game's item lists and hashes its big archives again only when the game or the tool changed,
   and no longer holds the PC up while it runs.
+- Everything since 0.11.0 is in this version too; the changes of 0.12.0 to 0.13.0 are listed in `CHANGELOG.md`.
 
 ## 0.13.0 (unreleased)
 
